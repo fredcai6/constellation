@@ -8,7 +8,10 @@
 imperative = """
 The review has returned. Read its findings as written -- a revise is not an
 invitation to argue the verdict you were given -- and say where this round
-goes: back into the diff, or out to close. Then call every finding it
+goes: back into the diff, or out to close. Check that the returned review addresses its assigned criterion and names
+the evidence and limits of its assessment. Return an unexplained coverage
+gap to its reviewer. This is coordination, not a second technical review.
+Then call every finding it
 returned, one by one; a `rework` carries the ones you call blocking and
 nothing else. A deviation the implementer declared is already on the record
 in its own form: call one only where you contest it, never to accept it --

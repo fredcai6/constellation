@@ -16,14 +16,18 @@ kind = "evidence"
 note = """
 What you exercised beyond the recorded checks — the input you tried to break
 it with, the path you read line by line. Name what was NOT exercised: a clean
-verdict is scoped to what was."""
+verdict is scoped to what was. For your assigned criterion, connect the
+spec's intended outcome to the path you checked, its evidence and your
+assessment. Choose the checks yourself; a missing diagnostic lead is not
+missing authority to investigate within this criterion."""
 
 [[field]]
 id = "findings"
 kind = "evidence"
 note = """
-One per finding: what is wrong, why it matters, grounded in the diff — and
-classed, which decides what happens to it.
+One per finding: the input or condition that triggers it, the evidence
+location, why it matters to the spec, and what would demonstrate resolution
+— grounded in the diff and classed, which decides what happens to it.
 
   gap      the spec is not filled. Only a gap gates; any gap means revise.
 

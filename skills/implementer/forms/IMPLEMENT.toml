@@ -11,6 +11,11 @@ leave the gate's diff complete. Anything failing one of the three is a note,
 never a detour. When the spec and reality disagree, that is a blocked note up,
 not an improvisation.
 
+Before building around an uncertain boundary, name the assumption the change
+relies on and establish its behavior with the smallest useful authorized
+check. Ground fixtures in what you observed. Carry an unknown up when settling
+it needs authority or evidence outside this gate.
+
 Your deliverable is the working tree as you leave it, uncommitted. The issue
 tier makes this gate's commit when the parent advances past it, from whatever
 is standing in the tree then -- so a change you commit yourself lands in some
