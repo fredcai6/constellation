@@ -1,4 +1,4 @@
-# Anchor: close. Owned by run-a-gate; filled by whoever conducts the gate.
+# Anchor: close. Owned by run-a-gate; filled by the implementer.
 # Everything on this form returns — stamped into the parent's waiting gate
 # transition, where `claims` opens the issue-conductor's own `dispositions`
 # blocks already written, for it to accept or contest. The engine appends
@@ -8,8 +8,8 @@
 # this run's amend summary (segment, reason, anchor touched or not).
 
 imperative = """
-Close the gate. Claim the obligations this gate was cut against, each on
-the root that shows it. The engine commits the work itself once the parent
+Close the gate. Your obligation claims were authored in your IMPLEMENT form
+and return with the record; do not restate or synthesize them here. The engine commits the work itself once the parent
 accepts this return -- one commit, on the issue's own branch, for the gate
 that just proved out. The rest of the record returns mechanically; add only
 what the parent cannot read from it."""
@@ -24,38 +24,3 @@ question the plan asked this gate on the next plan round's behalf, and this
 is the only place it is ever answered. Then anything else: an observation
 worth recording, a surprise in the terrain, a check that passes but smells.
 Or waived: none."""
-
-[[field]]
-id = "claims"
-kind = "plan"
-optional = true
-note = """
-The obligations this gate was cut against, one block each, by the row id
-your orders' `obligations` carries (o1, o2 ...). Each claim is yours to
-make: the word, and the root that shows it -- the test, the artifact, the
-command and its output, not the reviewers' verdict. The issue-conductor
-accepts or contests each claim and re-derives none, so a root it cannot
-open is a claim it cannot accept. Leave blank where this gate was cut
-against none."""
-
-  [[field.item]]
-  id = "obligation"
-  note = "The obligation's row id on the execution-state board, e.g. o1."
-
-  [[field.item]]
-  id = "disposition"
-  note = """
-satisfied | open: <reason>
-
-You did it, or you did not. `open` says why not: out of this gate's scope,
-blocked, or found wrong -- whatever you learned. Where the work goes next,
-a later gate, another run, or nowhere, is the issue-conductor's call at
-adjudication, not yours."""
-
-  [[field.item]]
-  id = "root"
-  note = """
-What shows the word: a test, an artifact path, a command and its output.
-For `open`, the root that shows why -- your orders' `scope` text, the spec
-passage that puts it elsewhere, the command that failed -- not the reason
-repeated a second time."""

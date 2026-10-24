@@ -847,7 +847,7 @@ def test_run_a_gates_conductor_field_agrees_with_its_skill_files_and_design_doc(
     a run later. This is not a scanner for arbitrary claims about arbitrary
     roles: it is four named strings and the one field they all depend on."""
     gate = tomllib.load(open(ROOT / "assemblies" / "run-a-gate" / "ASSEMBLY.toml", "rb"))
-    assert gate["conductor"] == "gate-conductor"
+    assert "conductor" not in gate
     implementer = (ROOT / "skills" / "implementer" / "SKILL.md").read_text()
     assert "you conduct this gate" not in implementer
     issue_conductor = (ROOT / "skills" / "issue-conductor" / "SKILL.md").read_text()

@@ -84,7 +84,8 @@ def _throwaway_dispatch(root, marker_dir):
     )
     entry = [sys.executable, "-c", script, "{brief}"]
     (pathlib.Path(root) / "constellation.toml").write_text(
-        "[commands]\ndispatch = " + json.dumps(entry) + "\n")
+        '[roles]\nimplementer = "standard"\nplanner = "heavy"\n\n'
+        "[commands]\ndispatch = " + json.dumps(entry) + "\n", encoding="utf-8")
 
 
 def _dispatch_entries(wid):
@@ -509,7 +510,7 @@ def test_wait_never_respawns_a_dispatch_child_that_already_returned(
     journal.append("d1", "run", title="fix the parser", assembly="run-an-issue")
     for sid in ("g0", "g1"):
         journal.append("d1", "step", id=sid, segment="execute",
-                       dispatches="run-a-gate", child="d1.g1",
+                       dispatches="cut-a-gate", child="d1.g1",
                        prefill={"purpose": "p", "scope": "s", "proof": "true"},
                        anchor=False, terminal=False, source="mint")
     journal.append("d1", "return", step="g0", child="d1.g1", fields={"result": "ok"})

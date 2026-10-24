@@ -73,7 +73,7 @@ def test_up_stands_the_ask_at_the_parent_and_resumes_to_a_real_close(workdir, ca
     assert any(s["id"] == "g1" for s in pst["steps"])
     assert any(s["id"] == "g1-adjudicate" for s in pst["steps"])
     ask = pst["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert ask["form"] == "skills/implementer/forms/ASK.toml"
     assert ask["resumes"] == child
     assert ask["prefill"]["paused"] == child
 
@@ -222,7 +222,7 @@ def test_bare_up_at_the_route_position_resolves_to_work_and_pauses_in_one_call(
 
     pst = runmod.state("issue10")
     ask = pst["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert ask["form"] == "skills/implementer/forms/ASK.toml"
     assert ask["resumes"] == child
     assert ask["prefill"]["ask"] == "the spec never says what src/ means here"
     assert "g1" not in pst["done"] and "g1-adjudicate" not in pst["done"]
@@ -269,7 +269,7 @@ def test_bare_up_against_run_an_issues_execute_segment_resolves_to_plan(workdir,
     marker = next(s for s in pst["steps"] if runmod.paused(s))
     assert marker["paused"] == "plan" and marker["segment"] == "plan"
     ask = pst["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert ask["form"] == "skills/implementer/forms/ASK.toml"
     assert ask["resumes"] == "issue11"  # self-mint: no parent above this run
     assert ask["prefill"]["ask"] == "the plan never says how g1 and g2 divide the file"
     # the amend-close retired the dispatch step it was ruled at -- g1 itself,
@@ -309,7 +309,7 @@ def test_bare_up_against_understand_matches_at_the_first_position_no_walk(workdi
     marker = next(s for s in pst["steps"] if runmod.paused(s))
     assert marker["paused"] == "understand" and marker["segment"] == "understand"
     ask = pst["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert ask["form"] == "skills/implementer/forms/ASK.toml"
     assert ask["resumes"] == "issue12"
     assert "understand-1" not in [s["id"] for s in pst["steps"]]  # amend-closed
 
@@ -342,7 +342,7 @@ def test_bare_up_with_no_parent_at_all_mints_a_readable_ask_not_a_silent_note(
     st = runmod.state("g20")
     assert st["open"] and not st["awaiting_close"], "the run was left standing on a lost cause"
     ask = st["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert ask["form"] == "skills/implementer/forms/ASK.toml"
     assert ask["resumes"] == "g20"
     assert ask["prefill"]["ask"] == "the purpose itself is unclear from here"
     notes = [e for e in journal.read("g20") if e.get("kind") == "note"]
@@ -373,7 +373,7 @@ def test_bare_up_with_parents_journal_gone_mints_a_readable_ask_not_a_silent_not
     st = runmod.state(child)
     assert st["open"] and not st["awaiting_close"]
     ask = st["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert ask["form"] == "skills/implementer/forms/ASK.toml"
     assert ask["resumes"] == child
     assert ask["prefill"]["ask"] == "the parent that dispatched this is gone"
     notes = [e for e in journal.read(child) if e.get("kind") == "note"]
@@ -401,7 +401,7 @@ def test_bare_up_with_parent_no_longer_holding_the_dispatch_step_mints_a_readabl
     st = runmod.state(child)
     assert st["open"] and not st["awaiting_close"]
     ask = st["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert ask["form"] == "skills/implementer/forms/ASK.toml"
     assert ask["resumes"] == child
     assert ask["prefill"]["ask"] == "the dispatch step I was opened against is gone"
     notes = [e for e in journal.read(child) if e.get("kind") == "note"]
@@ -470,7 +470,7 @@ def test_bare_up_outranks_its_untouched_open_minted_sibling_in_run_a_gate(workdi
 
     st = runmod.state("gzp")
     cur = st["current"]
-    assert cur["form"] == "skills/gate-conductor/forms/ASK.toml", (
+    assert cur["form"] == "skills/implementer/forms/ASK.toml", (
         "self-mint landed behind its own untouched sibling -- current is %r" % (cur,))
     # `review` is still there, not-done, waiting for the resumed round -- the
     # fix reorders past it, and never closes or drops it
@@ -531,7 +531,7 @@ def test_bare_up_outranks_its_untouched_open_minted_sibling_in_run_an_issue(work
 
     st = runmod.state("iss1")
     cur = st["current"]
-    assert cur["form"] == "skills/gate-conductor/forms/ASK.toml", (
+    assert cur["form"] == "skills/implementer/forms/ASK.toml", (
         "self-mint landed behind its own untouched sibling -- current is %r" % (cur,))
     assert consolidate["id"] not in st["done"]
 
@@ -573,7 +573,7 @@ def test_bare_up_at_work_1_with_a_reachable_parent_also_outranks_the_sibling(
 
     pst = runmod.state("issue20")
     ask = pst["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert ask["form"] == "skills/implementer/forms/ASK.toml"
     assert ask["resumes"] == child
 
     _fill(_response("issue20"),
@@ -657,7 +657,7 @@ def test_an_answer_that_resumes_a_child_starts_its_start_count_over(workdir):
     assert cli._dispatch_start_counts("d1")["d1.g1"] == 3
 
     journal.append("d1", "step", id="execute-a1", segment="execute", resumes="d1.g1",
-                   form="skills/gate-conductor/forms/ASK.toml", source="mint")
+                   form="skills/implementer/forms/ASK.toml", source="mint")
     assert cli._dispatch_start_counts("d1")["d1.g1"] == 3   # asked, not answered
     journal.append("d1", "submit", step="execute-a1", fields={"answer": "go"})
     assert "d1.g1" not in cli._dispatch_start_counts("d1")

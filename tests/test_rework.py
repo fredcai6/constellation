@@ -399,7 +399,7 @@ def test_up_pauses_the_plan_seam_rather_than_releasing(workdir, capsys):
     assert st["open"] and not st["awaiting_close"], "up must pause the run, not close it"
     assert len(st["steps"]) == before + 2, "up must mint an ask and a marker"
     ask = st["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml", (
+    assert ask["form"] == "skills/implementer/forms/ASK.toml", (
         f"up must mint an ask, not release -- current is {ask!r}")
     assert ask["resumes"] == wid
     assert "gate 1 is untestable" in ask["prefill"].get("findings", "")
@@ -431,7 +431,7 @@ def test_up_pauses_the_understand_seam_rather_than_releasing(workdir, capsys):
     assert st["open"] and not st["awaiting_close"], "up must pause the run, not close it"
     assert len(st["steps"]) == before + 2, "up must mint an ask and a marker"
     ask = st["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml", (
+    assert ask["form"] == "skills/implementer/forms/ASK.toml", (
         f"up must mint an ask, not release -- current is {ask!r}")
     assert ask["resumes"] == wid
     assert "assumes a trailing newline exists" in ask["prefill"].get("findings", "")
@@ -517,7 +517,7 @@ def _dispatched_role(child):
     return runmod.role_of(asm, st["current"]), runmod.hat(asm, st["current"], st)
 
 
-def test_a_gates_close_step_is_filled_by_its_conductor(workdir, capsys):
+def test_a_gates_close_step_is_filled_by_the_implementer(workdir, capsys):
     """Drive a gate through one implement round and a passing review to the
     close step itself, then ask who fills it: whoever conducts run-a-gate."""
     _mint_n_gates(1)
@@ -530,9 +530,8 @@ def test_a_gates_close_step_is_filled_by_its_conductor(workdir, capsys):
 
     st = runmod.state(child)
     assert st["current"]["form"] == "forms/GATE_CLOSE.toml"
-    assert "filler" not in runmod.load_assembly("run-a-gate")["segment"][-1]["transition"], (
-        "the close transition names a filler again, so it no longer follows a rename")
-    assert _dispatched_role(child) == ("gate-conductor", "gate-conductor")
+    assert runmod.load_assembly("run-a-gate")["segment"][-1]["transition"]["filler"] == "implementer"
+    assert _dispatched_role(child) == ("implementer", "implementer")
 
 
 # -- 7. the same one-look shape on `understand`, whose round is local, not

@@ -38,8 +38,8 @@ kind = "evidence"
 note = """
 Every change this round made that the spec did not name -- one line each,
 naming its file -- and where the work departed from the spec and why. Or
-waived: none. The gate-conductor calls each of these at `route` the way it
-calls a review finding, so one left undeclared is one nobody ruled on."""
+waived: none. The reviewers weigh each of these like any finding, so one left
+undeclared is one nobody ruled on."""
 
 [[field]]
 id = "proof"
@@ -58,3 +58,31 @@ note = """
 The gate spec's `gate-proof`, where it has one: what must be true as this
 gate lands, run beside `proof` the same way. Never part of the response
 template."""
+
+[[field]]
+id = "claims"
+kind = "plan"
+optional = true
+note = """
+The obligations this gate was cut against, one block each, by the row id
+your orders' `obligations` carries (o1, o2 ...). The claim is yours: the
+word, and the root that shows it -- a test, an artifact, a command and its
+output you ran, never a passing check alone. The `claims` reviewer
+treats an unbacked claim as a blocking finding, and the claims return to
+the parent as written. Leave blank where this gate was cut against none."""
+
+  [[field.item]]
+  id = "obligation"
+  note = "The obligation's row id on the execution-state board, e.g. o1."
+
+  [[field.item]]
+  id = "disposition"
+  note = """
+satisfied | open: <reason>
+
+You did it, or you did not. `open` says why not: out of scope, blocked, or
+found wrong. Where the work goes next is the parent's call, not yours."""
+
+  [[field.item]]
+  id = "root"
+  note = "What shows the word: a test, an artifact path, a command and its output."

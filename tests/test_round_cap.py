@@ -28,7 +28,7 @@ from test_nesting import (
 )
 from test_pause_gate import _drive_to_impasse, _seed_two_gates
 
-ASK_FORM = "skills/gate-conductor/forms/ASK.toml"
+ASK_FORM = "skills/implementer/forms/ASK.toml"
 PLAN_SEG = next(s for s in runmod.load_assembly("run-an-issue")["segment"] if s["id"] == "plan")
 
 

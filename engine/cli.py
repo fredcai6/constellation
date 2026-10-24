@@ -401,7 +401,7 @@ def _runner(tier):
 #   itself, whatever it resolves to (`CONSOLIDATE.toml` round-3 key terms
 #   binds this reading to the plan), and never on one spelled name --
 #   checking the bare string before anything unwraps it holds for
-#   `issue-conductor` and `gate-conductor` alike with no second table entry,
+#   `issue-conductor` and any other conductor alike with no second table entry,
 #   and for any future assembly's own conductor value with no change to this
 #   function or its table. `standards/glossary.md`'s own `role` entry is why
 #   a table keyed on resolved role names could not do this instead: a role
@@ -1426,7 +1426,10 @@ def _dispatch_descriptor(wid, asm, step):
     id and tree info to read or brief that child."""
     dispatched = runmod.load_assembly(step["dispatches"])
     open_cmd = f"spine open {step['dispatches']} --parent {wid} --step {step['id']}"
-    return dispatched.get("conductor", ""), _tier(step, asm), open_cmd, _finishing(dispatched)
+    # A conductor-less assembly (run-a-gate) is led by its first worker.
+    lead = dispatched.get("conductor") or next(
+        (g["worker"] for g in dispatched.get("segment", []) if g.get("worker")), "")
+    return lead, _tier(step, asm), open_cmd, _finishing(dispatched)
 
 
 # [form-filler-brief]
@@ -1660,7 +1663,7 @@ def _paused_status(wid, st, asm, blocked):
 #   same shape as its spawn branches, minus the spawn -- there is nothing
 #   to start, the detached runner is already going). That running half
 #   used to carry its own cadence paragraph, spelled out by hand because
-#   there was no verb to carry it instead: three headless gate-conductors
+#   there was no verb to carry it instead: three headless conductors
 #   in this run read the old text ("see where it landed: spine <wid>") as
 #   a destination rather than an act, concluded a background process would
 #   tell them when the room changed, and stopped acting; nothing was
@@ -2213,6 +2216,9 @@ def cmd_wait(argv):
                        for d in _panel_descriptors(wid, asm, step)]
     elif runmod.paused(step):
         return cmd_status([wid])
+    elif _structural_child(step):
+        _drive_structural_child(wid, asm, step, bound)
+        return cmd_status([wid])
     elif step.get("dispatches"):
         child_id = step.get("child") or f"{wid}.{step['id']}"
         descriptors = [(child_id, *_dispatch_descriptor(wid, asm, step),
@@ -2282,6 +2288,41 @@ def cmd_wait(argv):
             break
         time.sleep(checkrun.WAIT_POLL)
     return cmd_status([wid])  # renders no view of its own (commitment 2)
+
+
+# [structural-gate-drive]
+# Rationale: a dispatched assembly with no `conductor` (run-a-gate) has no
+#   model that owns it. Starting one process for the whole child -- what
+#   `_dispatch_descriptor` describes for a conducted child -- would make
+#   that process the gate agent again. The parent instead mints the child
+#   itself and walks it with the same `drive`: each form step gets a focused
+#   filler that stops after its step, each panel its panelists, and once the
+#   child stands on `awaiting_close` (its close form already filled by the
+#   implementer) the parent runs the mechanical `close`, whose return
+#   assembly is unchanged. Re-entry is a pure re-read of the journals.
+# Rejected: `_wait_spawn` of the lead worker for the whole child -- one
+#   model for the whole gate, which is the persistent gate agent.
+def _structural_child(step):
+    """The child id a dispatch step walks mechanically, or `None` for a
+    conducted assembly (which keeps its one-process dispatch)."""
+    if not step.get("dispatches"):
+        return None
+    return None if runmod.load_assembly(step["dispatches"]).get("conductor") else True
+
+
+def _drive_structural_child(wid, asm, step, bound):
+    """Mint (once) and drive the structural child of dispatch step `step`;
+    close it when it reaches its close. True when it returned to `wid`."""
+    child_id = step.get("child") or f"{wid}.{step['id']}"
+    if not journal.exists(child_id):
+        _mint_child(step["dispatches"], wid, step["id"])
+    cst = runmod.state(child_id)
+    if cst["open"] and not cst["awaiting_close"]:
+        cmd_drive([child_id, "--for", str(max(1, math.ceil(bound)))])
+        cst = runmod.state(child_id)
+    if cst["open"] and cst["awaiting_close"]:
+        cmd_close([child_id])
+    return child_id in (runmod.state(wid) or {}).get("returns_by_child", {})
 
 
 # [drive-for-override]
@@ -2438,6 +2479,10 @@ def cmd_drive(argv):
             child_ids = [d[0] for d in _panel_descriptors(wid, asm, step)]
         elif runmod.paused(step):
             return cmd_status([wid])
+        elif _structural_child(step):
+            if _drive_structural_child(wid, asm, step, max(1, deadline - time.monotonic())):
+                continue
+            return cmd_status([wid])  # spent or out of bound -- the child's own room says where
         elif step.get("dispatches"):
             child_ids = [step.get("child") or f"{wid}.{step['id']}"]
         else:
@@ -3514,7 +3559,7 @@ def _pause_gate(wid, tseg, reason, fields, resume_form="", resume_filler=""):
     #   agent's behaviour goes (docs/AGENT_GUIDE.md); the filler is structure
     #   that decides who answers.
     journal.append(ask_wid, "step", id=ask_id, segment=ask_seg,
-                   form="skills/gate-conductor/forms/ASK.toml",
+                   form="skills/implementer/forms/ASK.toml",
                    filler="conductor" if pstep else runmod.PRINCIPAL,
                    prefill=ask, resumes=wid, anchor=False, terminal=False,
                    validates="", source="mint")
@@ -4865,6 +4910,11 @@ def _act_on_verdicts(pwid, step_id):
     _perform(pwid, asm, seg, does, {field: verdict}, step)
 
 
+# [claims-return-from-implement]
+# Rationale: obligation claims are authored on the implementer's IMPLEMENT form
+#   (reviewed by the `claims` panelist) and returned by this summary from the
+#   last implement step, like `change`; the close form carries none.
+# Rejected: deriving claims from passing checks -- a claim is the worker's word.
 def _summary(st):
     """The mechanical record a `close` writes -- assembled from the journal,
     never typed: how many steps landed, how many were minted or amended into
@@ -4907,12 +4957,13 @@ def _summary(st):
     #   That special-cases every run which fills no such form -- run-an-issue
     #   closing, a gate released up through IMPASSE -- where both keys are
     #   simply empty here instead.
-    change, deviations = "", ""
+    change, deviations, claims = "", "", []
     for entry in reversed(list(st["done"].values())):
         fields = entry.get("fields") or {}
         if "change" in fields:
             change = fields.get("change", "")
             deviations = fields.get("deviations", "")
+            claims = fields.get("claims") or []
             break
     return {
         "steps_completed": len(st["done"]),
@@ -4920,6 +4971,7 @@ def _summary(st):
         "verdict": verdict,
         "change": change,
         "deviations": deviations,
+        "claims": claims,
         "checks": list(st.get("checks", [])),
         "proof_trials": list(st.get("proof_trials", [])),
         "model": st.get("model", ""),
@@ -5174,6 +5226,9 @@ def cmd_close(argv):
     if archiving:
         pr_url = _publish(wid, top, st, str(fields.get("disposition") or ""))
     summary = _summary(st)
+    # The implementer's authored claims ride the same return as the close fields.
+    if summary.get("claims") and "claims" not in fields:
+        fields = {**fields, "claims": summary["claims"]}
     decision = _last_decision(st, asm)
     journal.append(wid, "closed", fields=fields, summary=summary, decision=decision)
     if st.get("parent") and st.get("parent_step"):

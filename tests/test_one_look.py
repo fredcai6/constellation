@@ -340,7 +340,7 @@ def test_a_second_rewrite_before_release_goes_up_as_an_ask(workdir, capsys):
     capsys.readouterr()
 
     paused = runmod.state(wid)["current"]
-    assert paused["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert paused["form"] == "skills/implementer/forms/ASK.toml"
     reason = paused["prefill"]["ask"]
     assert "plan" in reason
     assert "rewritten 1 time" in reason and "rewrite-cap of 1" in reason

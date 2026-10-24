@@ -57,7 +57,7 @@ def _mint_dispatch_step(wid="d1", child="d1.g1"):
     execute-segment dispatch step -- built directly so the test does not
     need to drive a whole plan just to reach it."""
     journal.append(wid, "run", title="fix the parser", assembly="run-an-issue")
-    journal.append(wid, "step", id="g1", segment="execute", dispatches="run-a-gate",
+    journal.append(wid, "step", id="g1", segment="execute", dispatches="cut-a-gate",
                    prefill={"purpose": "fix the parser", "scope": "src/parser.c",
                             "proof": "true"},
                    child=child, anchor=False, terminal=False, source="mint")
@@ -75,7 +75,7 @@ def _mint_panel_step(wid="g9", worker="reviewer"):
 def _mint_work_step(wid="v1", filler="implementer"):
     """A work-segment step standing on run-a-gate's real interior, built
     directly so a synthetic `filler` can be given without the assembly's own
-    conductor or worker (`gate-conductor`, `implementer`, `reviewer` -- all
+    conductor or worker (`implementer`, `reviewer` -- all
     written) getting in the way."""
     journal.append(wid, "run", title="t", assembly="run-a-gate")
     journal.append(wid, "step", id="g1", segment="work",
@@ -120,10 +120,10 @@ def test_dispatch_brief_carries_every_ingredient(bare_workdir, capsys):
     text = _wait_brief("d1", bare_workdir)
 
     assert "d1.g1" in text                                    # the child id
-    assert "role         gate-conductor" in text              # see role test below
+    assert "role         planner" in text              # see role test below
     assert "tier         standard" in text
     assert "runner" in text
-    assert "finishing:" in text and "GATE_CLOSE.toml" in text  # what finishing means
+    assert "finishing:" in text and "PLAN.toml" in text  # what finishing means
     assert "open it:" not in text                              # never a hand-typed command
 
 
@@ -160,13 +160,13 @@ def test_panel_brief_carries_every_ingredient(bare_workdir, capsys):
 
 
 def test_gate_dispatch_role_is_the_dispatched_assemblys_conductor(bare_workdir, capsys):
-    """run-a-gate's own conductor is `gate-conductor` -- the brief must name
-    that, not the dispatching run-an-issue's own conductor (`issue-conductor`)."""
+    """a conducted dispatch's brief (cut-a-gate: `planner`) must name the
+    dispatched assembly's conductor, not the dispatching run-an-issue's own conductor (`issue-conductor`)."""
     _mint_dispatch_step()
     capsys.readouterr()
 
     text = _wait_brief("d1", bare_workdir)
-    assert "role         gate-conductor" in text
+    assert "role         planner" in text
     assert "role         issue-conductor" not in text
 
 
@@ -254,7 +254,7 @@ def test_dispatch_brief_names_where_the_dispatched_role_is_written(bare_workdir,
     capsys.readouterr()
 
     text = _wait_brief("d1", bare_workdir)
-    _assert_delivered(_posture_line(text), "gate-conductor")
+    _assert_delivered(_posture_line(text), "planner")
 
 
 def test_panelist_brief_names_where_its_own_role_is_written(bare_workdir, capsys):

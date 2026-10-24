@@ -315,20 +315,23 @@ def test_form_filler_brief_on_a_conductor_step_resolves_heavy_tier_and_matching_
     assert expected_posture in status_out
 
 
-def test_form_filler_brief_on_a_gate_conductor_step_resolves_heavy_tier_and_matching_posture(
+def test_form_filler_brief_on_a_gate_close_step_is_the_implementers_standard_tier(
         workdir, capsys):
-    _mint_conductor_step("g1", assembly="run-a-gate", segment="close", form="forms/GATE_CLOSE.toml")
+    journal.append("g1", "run", title="t", assembly="run-a-gate")
+    journal.append("g1", "step", id="close", segment="close", form="forms/GATE_CLOSE.toml",
+                   filler="implementer", prefill={}, anchor=True, terminal=True,
+                   validates="", source="open")
     st, asm, step, form = _current("g1")
 
     filler_out = cli._form_filler_brief("g1", st, asm, step, form)
-    assert "    tier         heavy" in filler_out
-    assert "    role         gate-conductor" in filler_out
+    assert "    role         implementer" in filler_out
+    assert "    tier         heavy" not in filler_out
 
     capsys.readouterr()
     cli.main(["g1"])
     status_out = capsys.readouterr().out
 
-    expected_posture = render.posture("gate-conductor")
+    expected_posture = render.posture("implementer")
     assert expected_posture in filler_out
     assert expected_posture in status_out
 

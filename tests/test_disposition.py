@@ -53,12 +53,13 @@ def _close_child_with_claims(parent_wid, step_id, claims):
     per (obligation, disposition, root)."""
     cli.main(["open", "run-a-gate", "--parent", parent_wid, "--step", step_id])
     child_wid = f"{parent_wid}.{step_id}"
-    _fill_implement(child_wid, step_id)
-    cli.main([child_wid, "submit"])
-    _dispatch_review(child_wid)
     blocks = "".join('\n[[claims]]\nobligation = "%s"\ndisposition = "%s"\nroot = "%s"\n' % c
                      for c in claims)
-    _fill(_response(child_wid), 'residue = "nothing surprising"\n' + blocks)
+    _fill(_response(child_wid), 'change = "adjusted the loop bound in src/parser.c"\n'
+          'deviations = "waived: none"\n' + blocks)
+    cli.main([child_wid, "submit"])
+    _dispatch_review(child_wid)
+    _fill(_response(child_wid), 'residue = "nothing surprising"\n')
     cli.main([child_wid, "submit"])
     cli.main([child_wid, "close"])
     return child_wid

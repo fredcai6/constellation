@@ -1,7 +1,7 @@
 # Step: gate adjudication. Owned by run-an-issue; filled by the conductor.
 # Minted per gate by the plan-to-execute transition; the gate's returns stamp
 # here when the child closes. Not a re-review: the panel already judged
-# whether the work fills the spec, and the gate-conductor has already
+# whether the work fills the spec, and the gate's implementer has already
 # claimed the obligations the gate was cut against. You judge the gate's
 # purpose -- what the rest of the run takes as true now that this gate has
 # landed -- and whether the plan still holds. Act on the plan, never on

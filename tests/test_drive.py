@@ -497,7 +497,7 @@ def test_a_run_a_gates_terminal_form_stops_drive_without_a_filler(
 # -- an ask: the principal's at the issue tier, a filler's at the gate tier --
 
 
-ASK_FORM = "skills/gate-conductor/forms/ASK.toml"
+ASK_FORM = "skills/implementer/forms/ASK.toml"
 
 
 def test_an_issue_tier_ask_stops_drive_without_a_filler(bare_workdir, capsys):
@@ -540,7 +540,7 @@ def test_a_gate_tier_ask_is_still_driven_by_the_parents_filler(
     marker = bare_workdir / "spawned"
     _throwaway_filler_dispatch(bare_workdir, marker)
     journal.append("i1", "run", title="t", assembly="run-an-issue")
-    journal.append("i1", "step", id="g1", segment="execute", dispatches="run-a-gate",
+    journal.append("i1", "step", id="g1", segment="execute", dispatches="cut-a-gate",
                    prefill={"purpose": "fix the parser", "scope": "src/ only", "proof": "true"},
                    child="i1.g1", anchor=False, terminal=False, source="mint")
     journal.append("i1", "step", id="g1-adjudicate", segment="execute",

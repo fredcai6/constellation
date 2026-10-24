@@ -79,7 +79,7 @@ def test_load_consolidate():
 
 def test_load_implement():
     form = forms.load(IMPLEMENT)
-    assert _ids(form) == ["change", "deviations", "proof", "gate-proof"]
+    assert _ids(form) == ["change", "deviations", "proof", "gate-proof", "claims"]
     assert _kinds(form)["proof"] == "check"
     assert _kinds(form)["change"] == "evidence"
 
@@ -116,10 +116,9 @@ def test_load_gate_close():
     form = forms.load(GATE_CLOSE)
     # `residue` first: a scalar after a `[[claims]]` block would parse into
     # the last claim's own table (test_reachable_briefs pins the rule).
-    assert _ids(form) == ["residue", "claims"]
-    claims = next(f for f in form["fields"] if f["id"] == "claims")
-    # The gate's claims return up; nothing is minted at the gate tier, so the
-    # field carries no `mints` -- the parent's `dispositions` does that.
+    assert _ids(form) == ["residue"]
+    impl = forms.load(IMPLEMENT)
+    claims = next(f for f in impl["fields"] if f["id"] == "claims")
     assert claims["kind"] == "plan"
     assert claims["optional"] is True
     assert "mints" not in claims

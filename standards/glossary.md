@@ -234,8 +234,8 @@ is joint. Coining a synonym for a term below is a defect.
   alone, detached past the handback rather than killed at it, and reports a proof that
   outran the budget itself rather than one merely still running.
 - **gate** — a unit of execution minted by the plan; runs as a child run (run-a-gate) with the
-  implementer working its interior and the gate-conductor ruling, at the route form, on the
-  panel that reviews it.
+  implementer working its interior and the engine routing the panel's verdict; no persistent
+  gate agent stands in it.
 - **epic** — one claim too large for a single run, plus the evidence that the claim is true.
   Runs as run-an-epic under the epic-conductor, dispatching issue runs. Never a list of issues.
 - **wave** — a segment of an epic whose interior dispatches whole issue runs. The epic-conductor cuts

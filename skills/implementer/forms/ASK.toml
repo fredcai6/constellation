@@ -1,4 +1,4 @@
-# Step: ask. Owned by the gate-conductor skill, filled by whoever stands
+# Step: ask. Owned by the implementer skill, filled by whoever stands
 # above whatever paused -- an issue-conductor reading a gate's own ask
 # today, any future host tomorrow, since a skill-owned ref resolves the same
 # from any parent -- or, where no parent run reaches, the run's own

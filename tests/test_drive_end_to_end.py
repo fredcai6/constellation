@@ -116,7 +116,9 @@ def test_drive_fills_and_submits_a_real_childless_form_step(
     submits = {e["step"]: e for e in journal.read(wid)
               if e.get("kind") == "submit" and e.get("step") == "work-1"}
     assert set(submits) == {"work-1"}
-    assert submits["work-1"]["fields"] == {"change": "throwaway", "deviations": "throwaway"}
+    assert submits["work-1"]["fields"] == {
+        "change": "throwaway", "deviations": "throwaway",
+        "claims": [{"obligation": "throwaway", "disposition": "throwaway", "root": "throwaway"}]}
 
     # The submit's own `session` is the spawned filler's real pid -- proof
     # that the spawned process did the submitting, not this test's own.

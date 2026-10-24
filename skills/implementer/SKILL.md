@@ -42,8 +42,9 @@ at exit 0. `palette:map` is how you see what landed — your slug in
 ## Where your round goes next
 
 Your submit is what fires the review, and where the round goes from there —
-back into the diff, or out to close — is the gate-conductor's to rule on, on
-forms you are not stood on and do not fill.
+back into the diff, or out to close — is the engine's, from the reviewers'
+verdict. When the round passes you may be asked to fill the gate's close
+form: residue only; your IMPLEMENT `claims` return as written.
 
 Where this does not apply: the plan behind the gate is not yours to remake.
 If the gate itself looks like the wrong move, that is a blocked note up —

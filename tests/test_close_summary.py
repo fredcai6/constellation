@@ -77,7 +77,7 @@ def test_close_summary_keys_are_empty_where_no_step_carried_a_change(workdir, mo
     # and the marker behind it, are amend-closed directly rather than
     # routed through a resume this test does not exist to drive.
     paused = runmod.state(wid)["current"]
-    assert paused["form"] == "skills/gate-conductor/forms/ASK.toml"
+    assert paused["form"] == "skills/implementer/forms/ASK.toml"
     journal.append(wid, "amend", action="close", segment=paused["segment"],
                    step=paused["id"],
                    reason="the critics read the plan against the wrong issue",

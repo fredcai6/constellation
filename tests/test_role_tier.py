@@ -27,11 +27,11 @@ def test_conductor_resolves_to_heavy_under_run_an_issue(bare_workdir):
 
 def test_conductor_resolves_to_heavy_under_run_a_gate_too(bare_workdir):
     """A second assembly, a different concrete conductor
-    (`"gate-conductor"`) -- proving the reservation needs no second table
+    (none at all) -- proving the reservation needs no second table
     entry and does not depend on which assembly's own conductor is asked,
     since `_role_tier` never reads `asm["conductor"]` at all."""
     asm = runmod.load_assembly("run-a-gate")
-    assert asm["conductor"] == "gate-conductor"
+    assert "conductor" not in asm
 
     assert cli._role_tier("conductor") == "heavy"
 

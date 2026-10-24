@@ -34,7 +34,7 @@ for what they conduct:
 |---|---|---|---|---|
 | epic | `epic-conductor` | `run-an-epic` (not yet built) | one claim too large for one run | issue runs, in waves |
 | issue | `issue-conductor` | `run-an-issue` | one issue | a spec writer, a planner, critics, and gate runs — one gate at a time |
-| gate | `gate-conductor` | `run-a-gate` | one bounded diff | an implementer, then the reviewers it picks |
+| gate | none (parent drives) | `run-a-gate` | one bounded diff | an implementer, the review panel, repairs as implement rounds |
 
 Beside the tiers, `explore-an-idea` (conductor: `explorer`) turns a muddy idea into a spec,
 and the four excursion assemblies — `find-prior-art`, `build-a-prototype`, `draw-a-picture`,
@@ -59,7 +59,7 @@ close are the engine's, not an agent's. The tables mark each beat with who acts:
 | **plan** · do | subagent, the planner | `PLAN` (first cut), `REWORK` (a revise) | the **next gate** from the spec and what has landed, plus a coarse horizon | review |
 | plan · review | critic subagents, cold — on every fresh cut (`panel-rounds = "fresh"`); an incorporated pass is the conductor's to read, with the engine's run of its proofs beside it | `CRITIC` | intent-fit, testability, simplicity, and replaceability where a component is uncertain: findings classed gap; `pass | revise` | route |
 | plan · route | issue-conductor | `PLAN_TO_EXECUTE`; `IMPASSE` on a send-back | pass → the **gate spec** (purpose, scope, proof, model, direction) minted as a dispatch and its review step; a send-back → a ruling (`impasse-after = 0`: another cut only where the conductor names what it changes); up → an ask for help | execute |
-| **execute** · do | subagent, the gate-conductor, as a `run-a-gate` child | the spec as prefill | the **gate report** — the diff on the worktree, residue, and the engine's record of cycles, verdict, checks, amends | review |
+| **execute** · do | parent-driven `run-a-gate` child (no gate agent) | the spec as prefill | the **gate report** — the diff on the worktree, residue, and the engine's record of cycles, verdict, checks, amends | review |
 | execute · review | issue-conductor | `GATE_TRANSITION` | root-verify the returns; did the spec achieve the goal; what this gate taught | route |
 | execute · route | issue-conductor | same form | **advance** commits the gate on the run's branch and records, in the run's execution state, the obligations it satisfied; **remint** cuts a fresh gate; **drop** closes a pending one; **replan** recuts; **up** asks for help | the top of the gate cycle |
 | **close** | engine, then issue-conductor | `CLOSE` | the report the human or epic-conductor reads — what landed, evidence, decisions, residue; the work folder moved to `.agent-work/archive/<work-id>/` in the top-level checkout, out of the worktree's way; the PR pushed | returns to the parent, or the human |
@@ -70,10 +70,9 @@ close are the engine's, not an agent's. The tables mark each beat with who acts:
 |---|---|---|---|---|
 | **open** | engine | — | the gate's work area under its parent's; the spec as prefill | do |
 | **do** | subagent, the implementer | `IMPLEMENT` | the change; deviations, including any forward-leaning fix; the proof command's output, run by the engine | select |
-| **select** | gate-conductor | its own form | which reviewers read this diff — spec-fit and test adequacy by default, more where the diff calls for it — and why an omitted one was omitted, or `waived:` | review |
 | **review** | reviewer subagents, cold | `REVIEW` | what was exercised and what was not; findings classed gap; `pass | revise` | route |
-| **route** | gate-conductor | its own form; `IMPASSE` after three | each finding **blocking / accepted / rejected**; rework → do with the blocking findings as prefill; pass → close; up → an ask for help, the spec being wrong the usual reason | do, or close |
-| **close** | gate-conductor | `GATE_CLOSE` | the residue; the engine appends the rest — together, the gate report. Nothing is committed here: git is the issue tier's | the parent's execute · review |
+| **route** | engine | the panel verdict | pass → close; revise → implement with findings; round cap → ask up |
+| **close** | implementer | `GATE_CLOSE` | the residue; the engine appends the rest — together, the gate report. Nothing is committed here: git is the issue tier's | the parent's execute · review |
 
 ## Layer 1 — the engine is a secretary
 
@@ -316,7 +315,7 @@ a merged identity.
 | `issue-conductor` | one issue, live human principal; conducts run-an-issue |
 | `issue-conductor-delegated` | one issue, frozen launch order; genuine gaps go up, never improvised |
 | `implementer` | bounded diff from a prefilled gate spec; conducts nothing |
-| `gate-conductor` | one gate: dispatches the implementer, picks the review panel, synthesizes its findings, returns the gate report; conducts run-a-gate |
+
 | `reviewer` | cold panelist, dispatched by a gate's review transition; reads a gate spec and an implement step's outputs, judges whether the work fills the spec |
 | `critic` | cold panelist, dispatched by a plan-shaped transition; reads a spec and a plan, judges whether the plan meets the spec's intent |
 | `excursion` | one named question as a child run — prior art, prototype, picture, or rival — returning a scoped verdict and what regenerates it |
@@ -325,18 +324,16 @@ a merged identity.
 **Conductors judge at transitions, pump in between.** A conductor's interior role is
 mechanical — `status`, dispatch, relay — and its judgment engages only at its transitions. This
 is what keeps a issue-conductor's context small enough to survive k gates: the implement–review loop
-conducts at the gate tier, not the issue-conductor's, and the gate-conductor conducts it.
+conducts at the gate tier, not the issue-conductor's, and the parent drives it by dispatching the implementer, reviewer and repairer; no persistent gate agent.
 
 **Three jobs at a gate, kept apart by their forms.** The review panel at the gate's transition
 answers *did the work fill the spec* — `pass` releases to close, `revise` refills the interior
 with the findings; a panel that thinks the spec itself is wrong writes that as a revise finding,
-not a third verdict word. The gate-conductor answers *what does
-this review mean* — it picks the panel, and disposes of each finding before any refill:
-blocking, accepted, or rejected with a reason, because a panel finding is advice and
-never a work order. The issue-conductor at its gate-adjudication step answers *did the spec achieve
+not a third verdict word. The routing rule answers *what does
+this review mean*: the review's synthesis carries each finding as blocking, accepted, or rejected with a reason, and a revise sends findings (and any counterevidence) to the next implement round; a panel finding is advice, never a work order. The issue-conductor at its gate-adjudication step answers *did the spec achieve
 the goal* — it acts on the plan (advance / remint the gate / drop a now-pointless gate /
-replan), never on the diff. The reviewer's form cites the gate spec and nothing else; the gate
-conductor's synthesis cites the findings and the spec; the adjudication form cites the plan and
+replan), never on the diff. The reviewer's form cites the gate spec and nothing else; the review
+synthesis cites the findings and the spec; the adjudication form cites the plan and
 the returns and has no field for re-examining the work.
 
 Not built, and off the critical path: `cartographer`, `scout`, `docent`, `charter`,
@@ -381,13 +378,12 @@ each conductor dispatches the tier below and judges at its transitions:
 <close>           returns stamped up if parented
 ```
 
-- **run-a-gate** (conductor: gate-conductor, which the assembly on disk now names):
+- **run-a-gate** (no conductor; the parent dispatches the workers):
   `<open (prefilled spec)> → [implement]* →
-  <review: panel picked by the gate-conductor; synthesis; pass | revise> →
+  <review: panel from the assembly; synthesis; pass | revise> →
   <close (gate report)>`. A gate is n cycles of implement-then-review; the implementer's
-  submit is what fires the review transition. The judgment between the two — which lenses
-  read this diff, which findings gate, what returns — is the gate-conductor's and never the
-  implementer's: producing, judging, and deciding what a judgment means are three jobs
+  submit is what fires the review transition. The judgment between the two — which findings gate, what returns — belongs to the independent reviewer's panel and never to the
+  implementer: producing, judging, and deciding what a judgment means are three jobs
   (`#31`), and a producer holding the third is a loop with no stop. **The review
   transition is an anchor**: a gate reaching close without it has graded its own work, so
   amending it away stays one journaled step and is loud in the ledger and the parent's
@@ -453,19 +449,16 @@ cannot outgrow the work it plans because it is one gate long. The horizon stays 
 one-step planning misses seams, ordering and the chance to isolate an uncertain component —
 but it is provisional by construction and no critic attacks it at gate grain.
 
-**2. The gate-conductor is a role, and the implementer is not it.** A gate has three jobs:
-the implementer produces the diff; the reviewer judges whether it fills the spec; the
-gate-conductor decides what the review means. The gate-conductor conducts `run-a-gate`: it
-dispatches the implementer, picks the review panel for this diff, synthesizes the findings —
+**2. The implementer is not the reviewer.** A gate has two jobs, kept apart:
+the implementer produces the diff and authors its obligation claims; the reviewer judges whether it fills the spec. The parent dispatches `run-a-gate`'s workers; review synthesizes the findings —
 each one **blocking**, **accepted** (real, and lands in the gate's latitude or a note),
-or **rejected** with a reason — decides whether a round of rework is
-owed, and returns the gate report. It does not redefine the spec; that goes up. Decision
+or **rejected** with a reason — and a blocking finding owes a round of rework; the implementer closes with residue and the claims return mechanically. It does not redefine the spec; that goes up. Decision
 authority, encoded rather than inferred:
 
 | Who | Decides |
 |---|---|
 | implementer | local implementation detail inside the spec; routine refactors inside the gate; forward-leaning fixes under ruling 4 |
-| gate-conductor | sequencing inside the gate; which lenses read the diff; whether a finding gates; whether the evidence is sufficient; what gets rejected and why |
+| reviewer panel | whether a finding gates; whether the evidence is sufficient (including the `claims` lens); what gets rejected and why |
 | issue-conductor | whether the gate achieved the issue's intent; what the next gate is; whether the plan holds; whether the issue is done; what goes up |
 | human / epic-conductor | architecture that crosses a stated boundary; scope changes; changes to intent; tradeoffs that turn on priorities outside the run |
 
@@ -484,7 +477,7 @@ may make a change the spec did not name when all three hold: it is in a file thi
 touches; it needs no proof of its own — if trusting it takes a new test, it is work, and work
 gets a gate; and it is separable — reverting it alone would leave the gate's diff complete.
 Anything failing one condition is a note, never a detour. Every such change is one line in
-`deviations`, naming the file. The gate-conductor disposes of it at synthesis like any finding.
+`deviations`, naming the file. The reviewer disposes of it at synthesis like any finding.
 No size number: the second condition does the work a line count pretends to, and a number
 invites trimming to it. Do not tighten this to *a note for everything*: with two readers
 between the change and the commit, that rule manufactures the cheapest and least worthwhile
@@ -609,7 +602,7 @@ gate, reordering a wave, and downgrading an assumption to an open question.
   one more round the conductor can name the change for, or up (ruling, 2026-09-11: once a
   cut has had its look over, the proof is in execution). A guardrail, not a target.
 - **Reviewer lenses beyond two:** which ship next, and how much of selection is mechanical
-  (changed file types, the spec's risks) versus the gate-conductor's call. After rolling
+  (changed file types, the spec's risks) versus a fixed panel. After rolling
   horizon runs.
 - **Who works the board when the principal is delegated:** the issue-conductor itself, as
   with a live human, or an interrogator subagent so the conductor's context stays clean.

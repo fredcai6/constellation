@@ -263,4 +263,4 @@ def test_round_cap_undeclared_never_pauses_the_spec_seam(explore):
 
     st = runmod.state(explore)
     assert not runmod.paused(st["current"]), "an undeclared round-cap paused the run anyway"
-    assert not any(s.get("form") == "skills/gate-conductor/forms/ASK.toml" for s in st["steps"])
+    assert not any(s.get("form") == "skills/implementer/forms/ASK.toml" for s in st["steps"])

@@ -473,7 +473,7 @@ def test_a_dispatched_reviewer_asks_mid_verdict_resumes_once_and_the_verdict_sur
     assert runmod.panel_outstanding(gate_state, review_step)
     assert not gate_state["returns"].get(review, [])
     ask = next(s for s in gate_state["steps"]
-               if s.get("form") == "skills/gate-conductor/forms/ASK.toml")
+               if s.get("form") == "skills/implementer/forms/ASK.toml")
     assert ask["segment"] == review_step["segment"]
 
     panelist_state = runmod.state(panelist)

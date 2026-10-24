@@ -10,7 +10,8 @@
 # agent copying three fixed blocks into a form is work the engine owns).
 
 assembly = "run-a-gate"
-conductor = "gate-conductor"
+# No `conductor`: nobody persists in a gate. The parent drives it, dispatching
+# implementer, reviewer and (as another implement round) the repair.
 
 [[segment]]
 id = "work"
@@ -77,7 +78,7 @@ hold-refusal = true
   form = "skills/reviewer/forms/REVIEW.toml"
   worker = "reviewer"
   model = "standard"
-  criteria = "claims: is every statement the diff writes -- in docs, reports, comments, printed conclusions, its own change note -- backed by something it ran? Name each claim that says more than the numbers establish, a number carried from somewhere and not reproduced, or a cause stated as fact that nothing tested"
+  criteria = "claims: is every statement the diff writes -- including each obligation claim in the IMPLEMENT form's `claims` (an unbacked claim is a blocking finding) -- in docs, reports, comments, printed conclusions, its own change note -- backed by something it ran? Name each claim that says more than the numbers establish, a number carried from somewhere and not reproduced, or a cause stated as fact that nothing tested"
 
   # Every round after the first: one reader, reading for the two things a
   # later round has ever found -- the blocking findings answered, and nothing
@@ -96,6 +97,6 @@ id = "close"
 anchor = true
 terminal = true
 form = "forms/GATE_CLOSE.toml"
-# No `filler`: an absent one defaults to the bare `conductor` indirection,
-# so close is filled by whoever conducts this assembly rather than by a role
-# named twice.
+# The implementer closes: it knows the residue, and the obligation claims it
+# authored in IMPLEMENT (and the `claims` panelist read) return mechanically.
+filler = "implementer"
