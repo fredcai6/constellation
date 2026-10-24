@@ -68,7 +68,7 @@ def _mint_returned_child_step(wid="r1", child=None):
                    fields={"result": "ok"},
                    summary={"checks": [{"exit": 0, "command": "true"}]})
     journal.append(wid, "step", id="route", segment="work",
-                   form="forms/ROUTE.toml", filler="conductor", child=child,
+                   form="forms/GATE_CLOSE.toml", filler="conductor", child=child,
                    prefill={}, anchor=False, terminal=False, validates="", source="mint")
 
 

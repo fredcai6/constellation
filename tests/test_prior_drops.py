@@ -87,13 +87,12 @@ def _to_the_gates_route_room(wid="issue9"):
     return gate
 
 
-def test_the_route_room_shows_an_intersecting_drop_and_omits_one_that_does_not(
-        workdir, capsys):
+def test_a_gate_has_no_route_room_so_no_drop_is_shown_there(workdir, capsys):
+    """The drops were shown in the gate's ROUTE room, for the conductor ruling
+    the review round. That room is gone -- the engine routes the verdict -- so
+    even a drop intersecting the diff has no gate room to appear in."""
     _archive_a_drop(workdir, "oldgate1",
                     "src/parser.c leaks a file handle on the error path",
-                    "not this gate's to answer")
-    _archive_a_drop(workdir, "oldgate2",
-                    "docs/notes.md is stale",
                     "not this gate's to answer")
 
     gate = _to_the_gates_route_room()
@@ -103,10 +102,7 @@ def test_the_route_room_shows_an_intersecting_drop_and_omits_one_that_does_not(
 
     cli.main([gate])
     out = capsys.readouterr().out
-
-    assert "dropped before in runs touching these files" in out
-    assert "oldgate1" in out and "leaks a file handle" in out
-    assert "oldgate2" not in out and "stale" not in out
+    assert "dropped before in runs touching these files" not in out
 
 
 def test_the_route_room_shows_nothing_where_no_drop_touches_the_diff(workdir, capsys):

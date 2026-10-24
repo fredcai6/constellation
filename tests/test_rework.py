@@ -19,7 +19,6 @@ from test_nesting import (
     _dispatch_and_close_plan,
     _dispatch_plan_critic,
     _dispatch_review,
-    _fill_route,
     _fill,
     _fill_consolidate,
     _fill_consolidate_route_with_calls,
@@ -442,15 +441,11 @@ def test_up_pauses_the_understand_seam_rather_than_releasing(workdir, capsys):
 
 
 def _drive_gate_to_impasse(child="issue17.g1"):
-    """Three review revises on one diff, each disposed of on the review
-    transition's own conductor form: the first two refill the interior
-    through its `rework`, and the third is the one the outlet takes (ruling,
-    2026-09-02: at most three critic dispatches per artifact -- `work`'s own
-    `impasse-after` is 2). A revise releases on its own now, so the form's
-    `rework` is the path the mint -- and the count with it -- actually runs
-    on. run-a-gate's work segment declares no rework-form, so every refill
-    mints the step-form again; the count is of those, and the opening step
-    is not one."""
+    """Three review revises on one diff: the engine sends the first two back
+    by itself, and the third reaches `round-cap` (ruling, 2026-09-02: at most
+    three critic dispatches per artifact) and pauses the gate up. run-a-gate's
+    work segment declares no rework-form, so every refill mints the step-form
+    again; the count is of those, and the opening step is not one."""
     _mint_n_gates(1)
     cli.main(["open", "run-a-gate", "--parent", "issue17", "--step", "g1"])
     for n in (1, 2, 3):
@@ -461,59 +456,34 @@ def _drive_gate_to_impasse(child="issue17.g1"):
     return child
 
 
-def test_a_third_revise_mints_the_impasse_form(workdir, capsys):
+def test_a_third_revise_pauses_the_gate_up_to_its_parent(workdir, capsys):
     child = _drive_gate_to_impasse()
     capsys.readouterr()
 
     st = runmod.state(child)
-    assert st["current"]["form"] == "forms/IMPASSE.toml"
-    assert "untestable (3)" in st["current"]["prefill"]["findings"]
+    assert runmod.paused(st["current"]), "the third revise minted another round"
+    ask = runmod.state("issue17")["current"]
+    assert ask["resumes"] == child
+    assert "untestable (3)" in ask["prefill"]["findings"]
     asm = runmod.load_assembly("run-a-gate")
     assert runmod.rework_rounds(st, asm, "work") == 2
 
 
-def test_a_gates_advance_mints_its_transition_and_the_round_is_disposed_of(workdir, capsys):
-    """`advance` mints one transition step, over the live revise, and never a
-    fresh panel. It names `review` rather than the ruling segment's own
-    `select`, because select would put a fourth reader on the diff -- the
-    loop, not the way out of it. What the conductor is stood on is the route
-    form alone, and `close` there walks the gate to GATE_CLOSE."""
-    child = _drive_gate_to_impasse()
-    capsys.readouterr()
-    before = len(runmod.state(child)["steps"])
-    _fill(_response(child),
-          'ruling = "advance"\nwhy = "both reviews landed on the spec"\n')
+def test_a_gates_revise_mints_the_step_form_again(workdir, capsys):
+    """Each revise before the cap sends the round back through the step-form,
+    carrying that round's findings -- asserted on the content, not only the
+    form, so a filter that dropped everything would fail."""
+    _mint_n_gates(1)
+    child = "issue17.g1"
+    cli.main(["open", "run-a-gate", "--parent", "issue17", "--step", "g1"])
+    _fill_implement(child, runmod.state(child)["current"]["id"])
     cli.main([child, "submit"])
-    capsys.readouterr()
-
-    st = runmod.state(child)
-    assert len(st["steps"]) == before + 1, "advance minted more than its transition"
-    assert st["current"]["form"] == "forms/ROUTE.toml"
-    assert not st["current"].get("panel"), "advance minted a fresh panel to argue with"
-
-    _fill_route(child, "close")
-    cli.main([child, "submit"])
-    capsys.readouterr()
-    assert runmod.state(child)["current"]["form"] == "forms/GATE_CLOSE.toml"
-
-
-def test_a_gates_rework_mints_the_step_form_again(workdir, capsys):
-    child = _drive_gate_to_impasse()
-    capsys.readouterr()
-    _fill(_response(child),
-          'ruling = "rework"\nwhy = "round three rewrites the check, not the diff"\n')
-    cli.main([child, "submit"])
+    _dispatch_review(child, verdict="revise", findings="gap: untestable (1)")
     capsys.readouterr()
 
     st = runmod.state(child)
     assert st["current"]["form"] == "skills/implementer/forms/IMPLEMENT.toml"
-    # The findings the displaced round was carrying ride into it, unfiltered:
-    # the ruling step carries no `calls` table, so `_blocking_calls` reads
-    # `None` and this caller's prefill is exactly what it always was. Asserted
-    # on the content, not only on the form -- the neighbouring
-    # `test_a_third_revise_mints_the_impasse_form` uses the same shape,
-    # and without it a filter that dropped everything would pass here.
-    assert "untestable (3)" in st["current"]["prefill"]["findings"]
+    assert "untestable (1)" in st["current"]["prefill"]["findings"]
 
 
 def test_the_opening_step_is_not_a_send_back(workdir, capsys):
@@ -529,9 +499,8 @@ def test_the_opening_step_is_not_a_send_back(workdir, capsys):
 #
 # [gate-dispatch-role]
 # Rationale: run-a-gate's conductor field is an indirection, and the two steps
-#   below are the ones that resolve it -- the close transition (no `filler` of
-#   its own) and the impasse outlet minted in `_perform` with a bare
-#   `filler="conductor"`. Reading the assembly file for `conductor =
+#   below is the one that resolves it -- the close transition (no `filler` of
+#   its own). Reading the assembly file for `conductor =
 #   "gate-conductor"` would pass while either step still stood up the
 #   implementer, which is exactly what a hardcoded `filler = "implementer"` on
 #   the close transition did until this test existed.
@@ -563,16 +532,6 @@ def test_a_gates_close_step_is_filled_by_its_conductor(workdir, capsys):
     assert st["current"]["form"] == "forms/GATE_CLOSE.toml"
     assert "filler" not in runmod.load_assembly("run-a-gate")["segment"][-1]["transition"], (
         "the close transition names a filler again, so it no longer follows a rename")
-    assert _dispatched_role(child) == ("gate-conductor", "gate-conductor")
-
-
-def test_a_gates_impasse_step_is_filled_by_its_conductor(workdir, capsys):
-    """The third revise mints the impasse outlet, and the hand it stands up
-    follows the assembly's conductor the same way the close step does."""
-    child = _drive_gate_to_impasse()
-    capsys.readouterr()
-
-    assert runmod.state(child)["current"]["form"] == "forms/IMPASSE.toml"
     assert _dispatched_role(child) == ("gate-conductor", "gate-conductor")
 
 

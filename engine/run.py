@@ -625,7 +625,7 @@ def deciding_spec(assembly, step):
     forms being absent, which is the case it has always taken."""
     seg = next((s for s in assembly["segment"] if s["id"] == step.get("segment")), {})
     t = seg.get("transition", {})
-    return seg, (t if step.get("form") == t.get("form") else seg)
+    return seg, (t if (step.get("form") or "") == (t.get("form") or "") else seg)
 
 
 # [declared-does]
@@ -677,6 +677,32 @@ def _two_voices_fold(st, step, returns):
         # Inert either way is what holds.
         return declared_does(spec, word) in (None, "release"), False
     return True, kind == "refused" and _voice_form(voices, word) is None
+
+
+# [refusal-holds-a-routed-seam]
+# Rationale: a formless transition the engine routes alone (run-a-gate's
+#   review) has no conductor form to hold a round open, so a panel round whose
+#   fold is a refusal -- a voice's form unreadable -- would otherwise land in
+#   `done` and walk the gate to its close on a verdict nobody got. The step
+#   stays open instead; only a refusal holds, never a quiet panel or a clean
+#   word, and only on a transition declaring `hold-refusal`.
+# Rejected: pausing up from inside the fold. `state()` is a replay and must not
+#   write; the held step is what the gate's own status shows and what a
+#   re-dispatch or an `amend` acts on.
+def _refusal_holds(st, step, returns):
+    """`(holds, unreadable)` for a formless panel step: hold on a refusal alone,
+    and only where the transition declares `hold-refusal`."""
+    if not st.get("assembly"):
+        return False, False
+    assembly = load_assembly(st["assembly"])
+    _, spec = deciding_spec(assembly, step)
+    if not spec.get("hold-refusal"):
+        return False, False
+    voices = panel_forms(assembly, step)
+    kind, word = verdict_fold(returns, voices, spec)
+    if kind != "refused":
+        return False, False
+    return True, _voice_form(voices, word) is None
 
 
 def _holds_for_its_form(st, step, returns):
@@ -797,6 +823,9 @@ def state(work_id):
             holds, unreadable = (_two_voices_fold(st, step, returns)
                                  if two_voices and len(returns) >= expected
                                  else (False, False))
+            if (not two_voices and step and step.get("panel")
+                    and len(returns) >= expected):
+                holds, unreadable = _refusal_holds(st, step, returns)
             if len(returns) >= expected and not holds:
                 st["done"][e["step"]] = e
             elif unreadable:

@@ -14,7 +14,6 @@ IMPLEMENT = "skills/implementer/forms/IMPLEMENT.toml"
 GATE_TRANSITION = "assemblies/run-an-issue/forms/GATE_TRANSITION.toml"
 GATE_CLOSE = "assemblies/run-a-gate/forms/GATE_CLOSE.toml"
 REVIEW = "skills/reviewer/forms/REVIEW.toml"
-GATE_IMPASSE = "assemblies/run-a-gate/forms/IMPASSE.toml"
 UNDERSTAND = "skills/interrogator/forms/UNDERSTAND.toml"
 
 
@@ -153,7 +152,6 @@ def test_a_field_note_declares_the_values_the_engine_will_accept():
     reads. `vocabulary` is how the engine reads the same string, so the enum
     an agent is told and the enum the engine enforces cannot drift."""
     assert forms.vocabulary(_note(REVIEW, "verdict")) == ["pass", "revise"]
-    assert forms.vocabulary(_note(GATE_IMPASSE, "ruling")) == ["advance", "rework", "up"]
     # a placeholder alternative survives whole: the argument is another
     # check's question, and the note is what the refusal quotes back
     assert forms.vocabulary(_note(GATE_TRANSITION, "plan-holds")) == [

@@ -44,22 +44,18 @@ def _seed_two_gates(pwid):
 
 
 def _drive_to_up(pwid, gid):
-    """One ordinary implement/select/review round, ruled `up` at route --
-    the conductor's own word for "the spec, not the diff, is wrong"."""
-    child = f"{pwid}.{gid}"
-    cli.main(["open", "run-a-gate", "--parent", pwid, "--step", gid])
-    _fill_implement(child)
-    cli.main([child, "submit"])
-    _dispatch_review(child, verdict="pass", resolution="up")
-    return child
+    """Three revised review rounds in a row: the gate's round-cap pauses it
+    up to the parent -- the only way a gate's review reaches the parent now
+    that no one rules at route."""
+    return _drive_to_impasse(pwid, gid)
 
 
 def _drive_to_close(child):
-    """The resumed round, driven all the way to a real close -- the same
-    implement/select/review/route/close shape any ordinary gate takes."""
+    """The resumed round, driven all the way to a real close -- a pass walks
+    the gate to its close form on its own."""
     _fill_implement(child)
     cli.main([child, "submit"])
-    _dispatch_review(child, verdict="pass", resolution="close")
+    _dispatch_review(child, verdict="pass")
     _fill(_response(child), 'residue = "waived: none"\n')
     cli.main([child, "submit"])
     cli.main([child, "close"])
@@ -148,89 +144,18 @@ plan-holds = "advance"
 
 
 def _drive_to_impasse(pwid, gid, rounds=3):
-    """Two implement/review rounds, each revised and reworked, followed by a
-    third revise that reaches `work`'s own `impasse-after` threshold
-    (assemblies/run-a-gate/ASSEMBLY.toml, `impasse-after = 2` -- ruling,
-    2026-09-02: at most three critic dispatches per artifact) and mints
-    IMPASSE.toml in place of a fourth step-form round -- the same shape
-    `test_rework.py`'s own `_drive_gate_to_impasse` drives, adapted to the
-    `_seed_two_gates` parent instead of a full run-an-issue mint.
-
-    `rounds` beyond three (issue113's own C2) rules each fresh IMPASSE
-    `rework` to continue the loop before driving the next review round --
-    `work` declares no `rework-form`, so its own `rework_rounds` never
-    resets once tripped, and every round from the third on reaches this
-    same outlet again unless `review`'s own round-cap intercepts first."""
+    """`rounds` implement/review rounds, each revised. The engine sends each
+    back by itself; the revise that reaches `round-cap`
+    (assemblies/run-a-gate/ASSEMBLY.toml, `round-cap = 3` -- ruling,
+    2026-09-02: at most three critic dispatches per artifact) pauses the gate
+    up to the parent instead of minting a fourth round."""
     child = f"{pwid}.{gid}"
     cli.main(["open", "run-a-gate", "--parent", pwid, "--step", gid])
     for n in range(1, rounds + 1):
-        if n > 3:
-            _fill(_response(child),
-                  f'ruling = "rework"\nwhy = "gap: untestable ({n - 1}) recurs"\n')
-            cli.main([child, "submit"])
         _fill_implement(child)
         cli.main([child, "submit"])
-        _dispatch_review(child, verdict="revise", findings=f"gap: untestable ({n})",
-                         resolution="rework")
+        _dispatch_review(child, verdict="revise", findings=f"gap: untestable ({n})")
     return child
-
-
-def test_up_from_impasse_carries_why_into_the_ask(workdir, capsys):
-    """scope's other `up` row -- `work`'s own impasse ruling, reached once
-    review has sent the same diff back `impasse-after` times, never through
-    `review`'s route form -- maps IMPASSE.toml's own `why` field into the
-    ask's `findings` key when `_pause_gate` finds no `calls` table
-    (cli.py:1204-1205). Nothing existing drives this half: every
-    `_drive_gate_to_impasse` caller in test_rework.py rules advance, rework
-    or filler, never `up`."""
-    _seed_two_gates("issue4")
-    child = _drive_to_impasse("issue4", "g1")
-    capsys.readouterr()
-
-    why = "the spec asks for something no proof can check"
-    _fill(_response(child),
-          'ruling = "up"\nwhy = "%s"\n' % why)
-    cli.main([child, "submit"])
-    capsys.readouterr()
-
-    pst = runmod.state("issue4")
-    ask = pst["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
-    assert ask["resumes"] == child
-    assert ask["prefill"].get("findings") == why
-
-
-def test_up_with_calls_carries_findings_into_the_ask(workdir, capsys):
-    """scope names the review's own `calls` table (or `why`'s fallback) as
-    the content `_pause_gate` maps into the ask's own `findings` key
-    (cli.py:1199-1205) -- commitment 9's own text. `_drive_to_up` only ever
-    routes `up` through `_fill_route`, which fills no `calls` table at all,
-    so nothing bound proves this mapping survives; the ask that scenario
-    mints carries no `findings` key whatsoever. Driven here instead through
-    `test_verdict_route.py`'s own `_route_with_calls` helper -- already in
-    the tree, unused until now -- with one `[[calls]]` block, so the ask
-    landing at the parent has something to carry."""
-    _seed_two_gates("issue2")
-    child = "issue2.g1"
-    cli.main(["open", "run-a-gate", "--parent", "issue2", "--step", "g1"])
-    _fill_implement(child)
-    cli.main([child, "submit"])
-    review = runmod.state(child)["current"]["id"]
-    panel = next(s for s in runmod.state(child)["steps"] if s["id"] == review)["panel"]
-    for n in range(1, len(panel) + 1):
-        panelist = _open_panelist(child, review, n)
-        _fill_review(panelist, "pass")
-        cli.main([panelist, "submit"])
-        cli.main([panelist, "close"])
-    _route_with_calls(child, "up", ("gap: the parser drops the trailing token", "blocking"))
-    cli.main([child, "submit"])
-    capsys.readouterr()
-
-    pst = runmod.state("issue2")
-    ask = pst["current"]
-    assert ask["form"] == "skills/gate-conductor/forms/ASK.toml"
-    assert ask["resumes"] == child
-    assert "gap: the parser drops the trailing token" in ask["prefill"].get("findings", "")
 
 
 def test_resuming_a_child_whose_journal_is_gone_notes_rather_than_fabricates_one(
@@ -272,32 +197,19 @@ def test_resuming_a_child_whose_journal_is_gone_notes_rather_than_fabricates_one
 
 def test_bare_up_at_the_route_position_resolves_to_work_and_pauses_in_one_call(
         workdir, capsys):
-    """Standing on ROUTE.toml -- the two-voices step that is `work`'s own
-    transition, `review`, panel already passed, conductor's own form not yet
-    submitted -- `up` the bare command pauses without that form ever being
-    filled: no ROUTE.toml submit happens on this path at all. The bare
-    `up` at this step therefore resolves to `work`, the segment the
+    """Standing on the review step -- `work`'s own transition, panel not yet
+    returned, no form of its own -- `up` the bare command pauses the gate.
+    The bare `up` at this step resolves to `work`, the segment the
     transition belongs to."""
     _seed_two_gates("issue10")
     child = "issue10.g1"
     cli.main(["open", "run-a-gate", "--parent", "issue10", "--step", "g1"])
     _fill_implement(child)
     cli.main([child, "submit"])
-    review = runmod.state(child)["current"]["id"]
-    panel = next(s for s in runmod.state(child)["steps"] if s["id"] == review)["panel"]
-    for n in range(1, len(panel) + 1):
-        panelist = _open_panelist(child, review, n)
-        _fill_review(panelist, "pass")
-        cli.main([panelist, "submit"])
-        cli.main([panelist, "close"])
     capsys.readouterr()
 
-    # standing on ROUTE.toml, not yet submitted -- the route step is what
-    # `_current_form` resolves to but this call never touches its form
     pre = runmod.state(child)["current"]
-    assert pre["form"] == "forms/ROUTE.toml" and pre["segment"] == "work"
-    route_path = _response(child)
-    assert not route_path.exists() or "resolution" not in route_path.read_text()
+    assert pre.get("panel") and "form" not in pre and pre["segment"] == "work"
 
     cli.main([child, "up", "the spec never says what src/ means here"])
     capsys.readouterr()
@@ -306,7 +218,6 @@ def test_bare_up_at_the_route_position_resolves_to_work_and_pauses_in_one_call(
     marker = cst["current"]
     assert runmod.paused(marker) and marker["paused"] == "work"
     assert marker["segment"] == "work"
-    # ROUTE.toml was never submitted to get here
     assert pre["id"] not in cst["done"]
 
     pst = runmod.state("issue10")

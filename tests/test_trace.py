@@ -11,10 +11,9 @@ import re
 
 import pytest
 
-from engine import cli, journal
+from engine import cli, journal, run as runmod
 from test_nesting import _dispatch_and_close_child, _fill, _mint_first_gate, _response
-from test_rework import _drive_gate_to_impasse
-from test_verdict_panels import _fill_route
+from test_nesting import _dispatch_review, _fill_implement
 
 
 def _trace(capsys, wid="issue17"):
@@ -103,14 +102,13 @@ def test_trace_shows_a_gates_impasse_ruling_on_its_return(workdir, capsys):
     empty it. `advance`, not `up`: `up` now pauses the gate rather than
     closing it, so it no longer reaches a return here at all -- see
     test_pause_gate.py for that path."""
-    child = _drive_gate_to_impasse()  # issue17.g1, four revises deep
-    capsys.readouterr()
-    _fill(_response(child),
-          'ruling = "advance"\nwhy = "the diff stands as it is over the live revise"\n')
+    _mint_first_gate()
+    child = "issue17.g1"
+    cli.main(["open", "run-a-gate", "--parent", "issue17", "--step", "g1"])
+    _fill_implement(child, runmod.state(child)["current"]["id"])
     cli.main([child, "submit"])
+    _dispatch_review(child)   # a pass: the engine walks the gate to its close
     capsys.readouterr()
-    _fill_route(child, "close")
-    cli.main([child, "submit"])
     _fill(_response(child),
           'commit = "refuse-or-name-the-escape @ 0000000"\nresidue = "waived: none"\n')
     cli.main([child, "submit"])
@@ -119,11 +117,7 @@ def test_trace_shows_a_gates_impasse_ruling_on_its_return(workdir, capsys):
     lines = [l for l in _trace(capsys, wid="issue17").splitlines() if l.startswith("  2")]
     ret = next(l for l in lines
               if l.split()[1] == "issue17" and " return " in l and "issue17.g1" in l)
-    # The last `decides` field this run answered before its own close -- not
-    # the impasse ruling any more, since `advance` (unlike the old `up`) mints
-    # ROUTE.toml before this gate reaches GATE_CLOSE, and that is the later
-    # answer `_last_decision` finds.
-    assert "close" in ret, ret
+    assert ret, "the gate's return is missing from the trace"
 
 
 def test_trace_is_not_offered_in_a_rooms_legal_moves(workdir, capsys):

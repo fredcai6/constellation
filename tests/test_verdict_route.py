@@ -31,7 +31,7 @@ from test_nesting import (
     _fill_plan_route_with_calls, _fill_plan_to_execute, _response,
 )
 from test_verdict_panels import (
-    _fill, _fill_implement, _fill_review, _fill_route, _open_gate, _open_panelist,
+    _fill, _fill_implement, _fill_review, _open_gate, _open_panelist,
     _review_step,
 )
 
@@ -39,42 +39,24 @@ from test_verdict_panels import (
 # -- the wiring: `_decided_here` picks the transition's own `resolution` ---
 
 
-def test_run_a_gates_review_declares_resolution_disjoint_from_ruling():
-    """`_decided_here` on the review step must pick the transition's own
-    `resolution` -- answered by both of its voices, the panel's merged word
-    and then the conductor form's own -- not `ruling`, the `work` segment's
-    own field (IMPASSE.toml's). The two have to stay disjoint for a deciding
-    step to resolve to exactly one outcome table. `_outcome` then resolves
-    each of `resolution`'s four legal values against the rows the assembly
-    actually declares: the panel's two are both inert, and the conductor's
-    `rework` is the one that mints."""
+def test_run_a_gates_review_routes_the_panels_verdict_with_no_form():
+    """`review` declares `decides = "verdict"` and no form: the panel's merged
+    word is the whole decision, so `pass` releases (the run walks on to
+    close) and `revise` reworks -- no judgment is filled in between. The
+    outcome table holds exactly those two words."""
     asm = runmod.load_assembly("run-a-gate")
-    step = {"segment": "work", "form": "forms/ROUTE.toml",
+    step = {"segment": "work", "form": "",
             "panel": [{"form": "skills/reviewer/forms/REVIEW.toml"}]}
 
-    field = cli._decided_here(asm, step)
-    assert field == "resolution"
-    assert field != "ruling"  # `work`'s own decides -- IMPASSE.toml's, not this
+    assert cli._decided_here(asm, step) == "verdict"
 
-    # the panel's own two words: neither acts, so the step stays open for the
-    # form and the conductor is the one who says where the round goes
-    for verdict in ("pass", "revise"):
-        seg, does = cli._outcome(asm, step, {"resolution": verdict}, {"steps": []})
-        assert seg["id"] == "work" and does == "release"
-
-    # the conductor's two. `review` is `work`'s own transition now, so a bare
-    # verb refills the segment it already stands in -- no target to name.
-    seg, does = cli._outcome(asm, step, {"resolution": "rework"}, {"steps": []})
-    assert seg["id"] == "work" and does == "rework"
-
-    seg, does = cli._outcome(asm, step, {"resolution": "close"}, {"steps": []})
+    seg, does = cli._outcome(asm, step, {"verdict": "pass"}, {"steps": []})
     assert seg["id"] == "work" and does == "release"
-
-    # `up` is a real declared value here now, not only on `work`'s own impasse
-    # table -- an undeclared one refuses, so this is what makes the word
-    # legal at route at all.
-    seg, does = cli._outcome(asm, step, {"resolution": "up"}, {"steps": []})
-    assert seg["id"] == "work" and does == "pause"
+    seg, does = cli._outcome(asm, step, {"verdict": "revise"}, {"steps": []})
+    assert seg["id"] == "work" and does == "rework"
+    review = next(s for s in asm["segment"] if s["id"] == "work")["transition"]
+    assert [o["value"] for o in review["outcome"]] == ["pass", "revise"]
+    assert "form" not in review
 
 
 def _route_with_calls(wid, resolution, *calls):
@@ -109,14 +91,8 @@ def test_a_pass_resolves_through_the_outcome_table_and_holds_for_the_form(workdi
         capsys.readouterr()
 
     st = runmod.state("g1")
-    assert st["current"]["id"] == review          # held for the second voice
-    assert st["current"]["form"] == "forms/ROUTE.toml"
-
-    _fill_route("g1", "close")
-    cli.main(["g1", "submit"])
-    capsys.readouterr()
-
-    st = runmod.state("g1")
+    # no second voice to hold for: the pass released the review round
+    assert st["current"]["id"] == "close"
     assert st["current"]["id"] == "close"
     assert [s["id"] for s in st["steps"]] == ["work-1", review, "close"]
 
@@ -139,57 +115,13 @@ def test_a_revise_holds_for_the_form_and_the_forms_rework_mints_the_round(workdi
         cli.main([panelist, "close"])
         capsys.readouterr()
 
+    # the engine sent the revise back on its own: a fresh implement round
+    # stands, holding every finding the panel returned
     st = runmod.state("g1")
-    assert st["current"]["id"] == review          # nothing minted off the word
-    # the review step itself is a mint (`open`'s own); no *round* was minted
-    # off the word, which is what this pins
-    assert not any(s["segment"] == "work" and s.get("source") == "mint"
-                   for s in st["steps"])
-
-    _fill_route("g1", "rework")
-    cli.main(["g1", "submit"])
-    capsys.readouterr()
-
-    st = runmod.state("g1")
-    fresh = next(s for s in st["steps"] if s["segment"] == "work" and s.get("source") == "mint")
-    assert fresh["form"] == "skills/implementer/forms/IMPLEMENT.toml"
-    # No `calls` table on that submit, so the round carries every finding the
-    # panel returned -- the behaviour every other caller of the same verb
-    # still gets, pinned here beside the filtered round below.
+    fresh = next(s for s in st["steps"] if s["segment"] == "work" and s.get("source") == "mint"
+                 and s["form"] == "skills/implementer/forms/IMPLEMENT.toml")
     assert "gap: the bound is still off" in fresh["prefill"]["findings"]
     assert st["current"]["id"] == fresh["id"]
-
-    # -- and now a mixed round, ruled on finding by finding ------------------
-    #
-    # One round is not enough to tell carry-everything from carry-blocking:
-    # with a single finding, both answers are the same string. So the second
-    # round returns three things to rule on -- a gap, a finding real but
-    # outside this gate, and the implementer's own declared deviation -- and
-    # exactly one is called blocking.
-    _fill_implement("g1")
-    cli.main(["g1", "submit"])   # the fresh round's review, minted with the
-                                 # `rework:` reader alone
-    second_review = runmod.state("g1")["current"]["id"]
-    panelist = _open_panelist("g1", second_review)
-    _fill_review(panelist, "revise",
-                 findings=(r"gap: the bound is off by one still\n\n"
-                           r"the whole parser wants rewriting"))
-    cli.main([panelist, "submit"])
-    cli.main([panelist, "close"])
-    capsys.readouterr()
-
-    _route_with_calls(
-        "g1", "rework",
-        ("gap: the bound is off by one still", "blocking"),
-        ("the whole parser wants rewriting", "rejected: outside this gate's own scope"),
-        ("renamed two locals in the file the gate already touches", "accepted"))
-    cli.main(["g1", "submit"])
-    capsys.readouterr()
-
-    carried = runmod.state("g1")["current"]["prefill"]["findings"]
-    assert carried == "gap: the bound is off by one still"
-    assert "parser wants rewriting" not in carried      # rejected, not work here
-    assert "renamed two locals" not in carried          # a deviation, accepted
 
 
 # -- the generalization is a strict superset: nobody else's fold moved -----
@@ -205,7 +137,6 @@ def test_a_revise_holds_for_the_form_and_the_forms_rework_mints_the_round(workdi
 # assembly gained a two-voices step and someone has to say what its fold
 # does; a changed row means an existing consumer's behavior moved.
 TWO_VOICES = {
-    ("run-a-gate", "work"): ["pass", "revise"],      # review -- work's own transition
     ("run-an-issue", "understand"): ["pass", "revise"],  # consolidate -- ruling 3 follow-up
     ("run-an-issue", "plan"): ["pass", "revise"],    # plan-to-execute -- ruling 3
 }

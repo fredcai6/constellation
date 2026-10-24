@@ -8,9 +8,9 @@ it was called and never becomes work here. `severe` is gone (Tommy,
 2026-09-30): whether a round is rewritten is the conductor's reading of the
 round as a whole, several findings read together as often as one, so it
 lives in the resolution and the rewrite's `orders`, never in one finding's
-call. Run-a-gate's own ROUTE.toml keeps its
-older vocabulary unchanged -- its review seam still gets more than one look
--- but a finding has two destinations now, never a third (ruling,
+call. Run-a-gate's review has no route form at all now (the engine routes the
+panel's verdict), so no call vocabulary is declared there. A finding has two
+destinations, never a third (ruling,
 2026-09-25, docs/PURPOSE.md): `beyond` is gone from every route form's
 vocabulary, and what it named -- real, but not this seam's to answer -- is
 a `rejected: <reason>` like any other.
@@ -51,7 +51,6 @@ SEVERE_BLOCK = '[[calls]]\nfinding = "f"\ncall = "severe"\n'
 ONE_LOOK_FORMS = ("assemblies/run-an-issue/forms/PLAN_TO_EXECUTE.toml",
                   "assemblies/run-an-issue/forms/CONSOLIDATE.toml")
 
-GATE_ROUTE_FORM = "assemblies/run-a-gate/forms/ROUTE.toml"
 
 
 def _at_the_plan_route(wid="issue17", findings="F1: the retry budget is unbounded"):
@@ -88,19 +87,6 @@ def test_the_two_one_look_forms_declare_the_same_call_vocabulary(workdir):
     assert len(set(seen.values())) == 1, f"the seams disagree on the vocabulary: {seen}"
     assert set(w.split(":")[0].strip() for w in next(iter(seen.values()))) == {
         "writer", "rejected"}
-
-
-def test_run_a_gates_route_form_keeps_its_own_older_call_vocabulary(workdir):
-    """Run-a-gate's review seam still gets more than one look, so ROUTE.toml
-    is deliberately not folded into the one-look forms' shared vocabulary
-    above -- the ruling that shrank understand and plan to one look left it
-    alone. Its own vocabulary lost `beyond` the same way theirs did."""
-    form = formsmod.load(ROOT / GATE_ROUTE_FORM)
-    calls = next(f for f in form["fields"] if f["id"] == "calls")
-    item = next(i for i in calls["item"] if i["id"] == "call")
-    vocab = formsmod.enforced_vocabulary(item)
-    assert set(w.split(":")[0].strip() for w in vocab) == {
-        "blocking", "accepted", "rejected"}
 
 
 # -- 2. a call outside the vocabulary refuses -------------------------------

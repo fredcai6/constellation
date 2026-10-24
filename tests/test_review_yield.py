@@ -18,10 +18,9 @@ from test_nesting import (
     _work_the_board,
 )
 from test_verdict_panels import (
-    _fill_implement, _fill_review, _fill_route, _open_gate, _open_panelist,
+    _fill_implement, _fill_review, _open_gate, _open_panelist,
     _review_step,
 )
-from test_verdict_route import _route_with_calls
 
 
 def _dispatch_plan_panel(wid, rounds):
@@ -129,7 +128,7 @@ def test_review_yield_renders_two_plan_rounds_then_a_pass(workdir, capsys, monke
     assert "1 writer 1 rejected" in archived.read_text()
 
 
-def test_review_yield_at_the_gate_tier_through_route_toml(workdir, capsys):
+def test_review_yield_at_the_gate_tier_with_the_engine_routing(workdir, capsys):
     """`run-a-gate`'s review is `work`'s own declared transition now (ruling,
     2026-09-25), found and named the same way -- `review`, its own id.
 
@@ -145,8 +144,7 @@ def test_review_yield_at_the_gate_tier_through_route_toml(workdir, capsys):
         _fill_review(panelist, "revise", findings="gap: the bound is off by one")
         cli.main([panelist, "submit"])
         cli.main([panelist, "close"])
-    _route_with_calls("g1", "rework", ("gap: the bound is off by one", "blocking"))
-    cli.main(["g1", "submit"])
+    # the engine sends the revise back on its own: no route form stands here
 
     _fill_implement("g1")
     cli.main(["g1", "submit"])   # the fresh round's own review, minted with it
@@ -155,22 +153,19 @@ def test_review_yield_at_the_gate_tier_through_route_toml(workdir, capsys):
     _fill_review(panelist, "pass")
     cli.main([panelist, "submit"])
     cli.main([panelist, "close"])
-    _fill_route("g1", "close")
-    cli.main(["g1", "submit"])
 
     entries = review_yield.run_yield("g1")
     review_entry = next(e for e in entries if e["label"] == "review")
     assert len(review_entry["rounds"]) == 2
     r1, r2 = review_entry["rounds"]
-    assert r1 == {"verdict": "revise", "revising": 0, "findings": 1, "called": True,
-                  "calls": {"blocking": 1}, "waived": 0, "reason": "",
-                  "sent": "rework"}
+    assert r1 == {"verdict": "revise", "revising": 3, "findings": 3, "called": False,
+                  "calls": {}, "waived": 0, "reason": "", "sent": "revise"}
     assert r2 == {"verdict": "pass", "revising": 0, "findings": 0, "called": False, "calls": {},
                   "waived": 0, "reason": ""}
 
     table = render.review_yield(entries)
     assert "review" in table
-    assert "r1  revise   1 finding   1 blocking   -> rework" in table
+    assert "r1  3 revise   3 findings   uncalled   -> revise" in table
     assert "r2  pass" in table
 
 

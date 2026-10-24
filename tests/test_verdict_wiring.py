@@ -34,7 +34,7 @@ from gitremote import stub_gh
 from test_nesting import _fill_close, _fill_gate_close, _response
 from test_two_voices import _dispatch_critic, _fill_consolidate, _fill_open, _fill_spec
 from test_verdict_panels import (
-    _fill_implement, _fill_review, _fill_route, _open_gate, _open_panelist,
+    _fill_implement, _fill_review, _open_gate, _open_panelist,
     _review_step,
 )
 
@@ -246,11 +246,10 @@ def test_a_refused_round_reaches_the_close_summary_and_the_review_yield(workdir,
     panel = next(s for s in runmod.state("g1")["steps"] if s["id"] == first)["panel"]
     for n in range(1, len(panel) + 1):
         panelist = _open_panelist("g1", first, n)
-        _fill_review(panelist, "pass")
+        _fill_review(panelist, "revise", findings="gap: the bound is off")
         cli.main([panelist, "submit"])
         cli.main([panelist, "close"])
-    _fill_route("g1", "rework")
-    cli.main(["g1", "submit"])
+    # the engine sends the revise back on its own: the fresh round is minted
 
     _fill_implement("g1")
     cli.main(["g1", "submit"])   # the fresh round's own review, minted with it
@@ -263,24 +262,19 @@ def test_a_refused_round_reaches_the_close_summary_and_the_review_yield(workdir,
     st = runmod.state("g1")
     asm = runmod.load_assembly("run-a-gate")
     assert st["current"]["id"] == second, "the refused round released the seam"
+    assert st["current"]["segment"] == "work"
     assert cli._returned_verdict(st, asm) == "unreadable p1"
     assert cli._summary(st)["verdict"] == "unreadable p1"
 
     entries = review_yield.run_yield("g1")
     rounds = next(e for e in entries if e["label"] == "review")["rounds"]
-    assert [r["verdict"] for r in rounds] == ["pass", "unreadable p1"]
+    assert [r["verdict"] for r in rounds] == ["revise", "unreadable p1"]
     table = render.review_yield(entries)
     assert "r2  unreadable p1" in table
 
-    _fill_route("g1", "close")
-    cli.main(["g1", "submit"])
-    _fill_gate_close("g1")
-    cli.main(["g1", "submit"])
-    capsys.readouterr()
-    cli.main(["g1", "close"])
-    out = capsys.readouterr().out
-    assert "unreadable p1" in out
-    assert runmod.state("g1")["closed"]
+    # nothing routes a refusal: the gate stays on the held round, not at close
+    assert not runmod.state("g1")["closed"]
+    assert runmod.state("g1")["current"]["segment"] == "work"
 
 
 # -- the yield's own head line, under a table whose words were renamed -----

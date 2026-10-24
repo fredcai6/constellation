@@ -38,13 +38,6 @@ verdict = "%s"
 ''' % (findings, verdict))
 
 
-def _fill_route(wid, resolution):
-    """The conductor's own half of the review step: where the round the panel
-    just judged goes next. `rework` refills `work` with the panel's findings;
-    `close` releases the round and the gate walks on."""
-    _fill(_response(wid), 'resolution = "%s"\n' % resolution)
-
-
 # The `tests:` lens: the first of the three the assembly declares
 # (assemblies/run-a-gate/ASSEMBLY.toml), what a fresh round's panelist p1
 # reads for.
@@ -72,7 +65,7 @@ def _review_step(gwid):
     conductor choosing one."""
     st = runmod.state(gwid)
     return next(s["id"] for s in st["steps"]
-                if s.get("form") == "forms/ROUTE.toml" and s.get("panel")
+                if s.get("panel") and s["segment"] == "work"
                 and s["id"] not in st["done"])
 
 
@@ -88,8 +81,6 @@ def _pass_the_panel(gwid, step_id=None):
         _fill_review(wid, "pass")
         cli.main([wid, "submit"])
         cli.main([wid, "close"])
-    _fill_route(gwid, "close")
-    cli.main([gwid, "submit"])
 
 
 def _open_panelist(gwid, step_id, n=1):
@@ -227,8 +218,7 @@ def test_pass_holds_for_the_conductors_form_and_close_proceeds_to_close(workdir,
     capsys.readouterr()
 
     st = runmod.state("g1")
-    assert st["current"]["id"] == review              # held, not released
-    assert st["current"]["form"] == "forms/ROUTE.toml"
+    assert st["current"]["id"] == review              # the rest of the panel is outstanding
 
     # the rest of the panel: the round is not disposed of until all return
     for n in range(2, len(panel) + 1):
@@ -237,8 +227,6 @@ def test_pass_holds_for_the_conductors_form_and_close_proceeds_to_close(workdir,
         cli.main([other, "submit"])
         cli.main([other, "close"])
 
-    _fill_route("g1", "close")
-    cli.main(["g1", "submit"])
     capsys.readouterr()
 
     st = runmod.state("g1")
@@ -261,7 +249,7 @@ def test_rework_refills_with_every_panelists_findings_concatenated_and_attribute
     # the assembly's own three defaults. `segment="work"`: `review` is
     # `work`'s own transition now, not a segment of its own.
     journal.append("g4", "step", id="review", segment="work",
-                   form="forms/ROUTE.toml", source="mint",
+                   source="mint",
                    panel=[{"worker": "reviewer", "criteria": "c1"},
                           {"worker": "reviewer", "criteria": "c2"}])
     _fill_implement("g4")
@@ -280,12 +268,7 @@ def test_rework_refills_with_every_panelists_findings_concatenated_and_attribute
     cli.main([p2, "close"])
     capsys.readouterr()
 
-    st = runmod.state("g4")
-    assert st["current"]["id"] == "review"   # the revise minted nothing on its own
-    _fill_route("g4", "rework")
-    cli.main(["g4", "submit"])
-    capsys.readouterr()
-
+    # no form: the merged revise sends the round back by itself
     st = runmod.state("g4")
     fresh = next(s for s in st["steps"] if s["segment"] == "work" and s.get("source") == "mint"
                 and s.get("form") == "skills/implementer/forms/IMPLEMENT.toml")
@@ -306,19 +289,12 @@ def test_rework_refills_with_every_panelists_findings_concatenated_and_attribute
     assert st["current"]["id"] == fresh["id"]                # work resumes, not close
 
 
-def test_a_gates_impasse_verdict_rides_the_summary_up(workdir, capsys):
-    """There is still no third verdict word: a root objection is a revise
-    finding like any other, so the only way this gate's review ever ends
-    without a final pass is the loop -- three revises the conductor sends
-    back through the transition's own form, the third reaching the impasse
-    (`impasse-after = 2`, ruling 2026-09-02: at most three critic dispatches
-    per artifact), `advance` walking the gate on to its own close over the
-    live revise (`up` now pauses rather than closing, so it cannot drive
-    this scenario to a return any more -- see test_pause_gate.py for that
-    path instead). The count is spent on the form's own `rework` now, which
-    is the path the mint moved onto; `_summary` still stamps the panel's own
-    last merged verdict onto the return, not the conductor's ruling on it,
-    so the parent adjudicating sees what the panel actually said."""
+def test_a_gates_third_revise_pauses_up_with_the_panels_findings(workdir, capsys):
+    """There is no third verdict word: a root objection is a revise finding
+    like any other, so a gate's review ends without a pass only by the loop.
+    The engine sends each revise back on its own, and the third reaches the
+    round-cap (3) and pauses the gate up to its parent -- an ask carrying the
+    panel's findings stands in the parent's journal, and nothing returns."""
     journal.append("issue9", "run", title="t", assembly="run-an-issue")
     journal.append("issue9", "step", id="g5", segment="execute", dispatches="run-a-gate",
                    prefill={"purpose": "p"}, child="issue9.g5", source="mint")
@@ -337,25 +313,13 @@ def test_a_gates_impasse_verdict_rides_the_summary_up(workdir, capsys):
             _fill_review(panelist, "revise", f"gap: still off by one ({n})")
             cli.main([panelist, "submit"])
             cli.main([panelist, "close"])
-        _fill_route(child, "rework")
-        cli.main([child, "submit"])
     capsys.readouterr()
 
-    st = runmod.state(child)
-    assert st["current"]["form"] == "forms/IMPASSE.toml"
-    _fill(_response(child),
-          'ruling = "advance"\nwhy = "the diff stands as it is over the live revise"\n')
-    cli.main([child, "submit"])
-    _fill_route(child, "close")
-    cli.main([child, "submit"])
-    _fill(_response(child),
-          'commit = "refuse-or-name-the-escape @ 0000000"\nresidue = "waived: none"\n')
-    cli.main([child, "submit"])
-    cli.main([child, "close"])
-    capsys.readouterr()
-
-    ret = next(e for e in journal.read("issue9") if e["kind"] == "return")
-    assert ret["summary"]["verdict"] == "revise"  # the panel's own word, not the ruling
+    pst = runmod.state("issue9")
+    ask = pst["current"]
+    assert ask["prefill"]["paused"] == child
+    assert "still off by one (2)" in ask["prefill"]["findings"]
+    assert not any(e["kind"] == "return" for e in journal.read("issue9"))
 
 
 def test_a_verdict_outside_the_vocabulary_refuses_at_the_panelists_submit(workdir, capsys):
@@ -411,8 +375,7 @@ def test_a_gate_cannot_reach_close_without_review_having_fired(workdir, capsys):
     # review is a two-voices step -- panel plus its own route form -- so
     # the one that always exists is `amend waive`, not `amend close`:
     # dropping the step would drop that form along with the panel.
-    assert f"amend waive {review}" in msg
-    assert "amend close" not in msg
+    assert f"amend close {review}" in msg
     assert "waived:" not in msg                # never the one that cannot work
 
     with pytest.raises(SystemExit) as e:

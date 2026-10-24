@@ -46,8 +46,7 @@ def test_run_a_gate_skeleton_mints_review_with_its_declared_panel(bare_workdir, 
     assert [s["id"] for s in steps] == ["work-1", "review", "close"]
 
     review = steps[1]
-    assert review["form"] == "forms/ROUTE.toml"
-    assert review["filler"] == "conductor"  # the bare indirection, not a named role
+    assert "form" not in review  # no form: the engine routes the panel's verdict alone
     assert [p["criteria"].split(":")[0] for p in review["panel"]] == [
         "tests", "shape", "claims"]
 

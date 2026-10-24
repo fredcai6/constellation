@@ -666,9 +666,13 @@ def test_the_panels_own_vocabulary_never_drifts_from_the_table_it_answers():
                     f"{name}/{seg['id']}: panel teaches {taught}, not a subset "
                     f"of the declared outcomes {declared}")
                 checked += 1
-    assert checked == 3, (
-        f"expected exactly the three named seams (consolidate, "
-        f"plan-to-execute, review), got {checked}")
+    # run-a-gate's review declares no form of its own now (the engine routes
+    # the verdict), so there is no taught vocabulary to compare there;
+    # tests/test_gate_mechanical_route.py holds its table against the panel's
+    # words directly.
+    assert checked == 2, (
+        f"expected exactly the two named seams (consolidate, "
+        f"plan-to-execute), got {checked}")
 
 
 def _glossary_entry(text, name):

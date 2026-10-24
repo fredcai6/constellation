@@ -247,30 +247,20 @@ def test_an_answer_buys_the_seam_one_more_rewrite(workdir, capsys):
 # -- C2: the same stop holds at a gate's own review seam ---------------------
 
 
-def test_round_cap_pauses_a_gates_review_seam_at_five_send_backs(workdir, capsys):
-    """`run-a-gate`'s review seam sends back with `does = "rework work"`, so
-    the segment the cap is declared on (`review`) and the segment whose own
-    `impasse-after` is spent (`work`) are two different segments -- proof
-    that the cap counts against the seam's own segment, never the rework's
-    target, and outranks the per-artifact outlet where both would otherwise
-    fire on the same round (spec.md's "The ordering, corrected"). Five
-    reviews, five `rework`s, nothing released: the count is the gate's whole
-    history here because nothing ever cut it. The ask lands in the parent
-    under the `conductor` filler: a gate's ask is its parent's conductor's
-    to answer, and only an ask with no parent run to reach is the
-    principal's.
-
-    Unchanged by one look (2026-09-25): run-a-gate's own `work` segment and
-    its `review`/ROUTE.toml still keep `impasse-after` and `rework` -- only
-    run-an-issue's `understand` and `plan` seams lost them."""
+def test_round_cap_pauses_a_gates_review_seam_at_three_send_backs(workdir, capsys):
+    """`run-a-gate`'s review seam sends back with `does = "rework"` and has no
+    impasse form, so the cap is the loop's only end: three reviews, three
+    revises, nothing released -- the third pauses the gate up instead of
+    minting a fourth round. The ask lands in the parent under the `conductor`
+    filler: a gate's ask is its parent's conductor's to answer, and only an
+    ask with no parent run to reach is the principal's."""
     _seed_two_gates("issue113c2")
-    child = _drive_to_impasse("issue113c2", "g1", rounds=5)
+    child = _drive_to_impasse("issue113c2", "g1", rounds=3)
     capsys.readouterr()
 
-    # round five's send-back pauses -- not a third IMPASSE.toml mint
     cst = runmod.state(child)
     assert runmod.paused(cst["current"]), (
-        "review's fifth send-back minted a third impasse instead of pausing")
+        "review's third send-back minted another round instead of pausing")
 
     pst = runmod.state("issue113c2")
     ask = pst["current"]
@@ -278,14 +268,14 @@ def test_round_cap_pauses_a_gates_review_seam_at_five_send_backs(workdir, capsys
     assert ask["resumes"] == child
     assert ask["filler"] == "conductor"
     reason = ask["prefill"]["ask"]
-    assert "review" in reason and "5" in reason
+    assert "review" in reason and "3" in reason
 
     findings = ask["prefill"].get("findings", "")
-    for n in (1, 2, 3, 4, 5):
+    for n in (1, 2, 3):
         assert f"untestable ({n})" in findings, f"round {n}'s own findings are missing"
 
     # -- oldest first, per `_seam_findings_history`'s own contract ----------
-    positions = [findings.index(f"untestable ({n})") for n in (1, 2, 3, 4, 5)]
+    positions = [findings.index(f"untestable ({n})") for n in (1, 2, 3)]
     assert positions == sorted(positions), (
         "the ask's findings landed out of round order (oldest first)")
 

@@ -211,24 +211,14 @@ verdict = "%s"
 ''' % (findings, verdict))
 
 
-def _fill_route(wid, resolution):
-    """The conductor's own half of the review step: where the round the panel
-    just judged goes next."""
-    _fill(_response(wid), 'resolution = "%s"\n' % resolution)
-
-
-def _dispatch_review(child_wid, verdict="pass", findings="none: waived: clean",
-                     resolution=None):
+def _dispatch_review(child_wid, verdict="pass", findings="none: waived: clean"):
     """Open every panelist the current review step's own declared panel
     names -- three on the opening round, the single `rework:` reader on
     every round after (`[rework-panel]`, engine/cli.py) -- fill and close
-    each, then dispose of the round on the review step's own conductor
-    form: the same nesting mechanics as a gate dispatch, one step down, plus
-    the second voice. Neither of the panel's words acts on its own: both
-    release, so the step stays open and `resolution` is what mints (or does
-    not). It defaults to the answer the verdict argues for -- `rework`
-    after a revise, `close` after a pass. Returns the step id that fired,
-    since every round mints a fresh review step."""
+    each. The engine routes the merged verdict alone (no form): a pass
+    releases and the gate walks on to close, a revise mints another implement
+    round. Returns the step id that fired, since every round mints a fresh
+    review step."""
     step_id = runmod.state(child_wid)["current"]["id"]
     panel = next(s for s in runmod.state(child_wid)["steps"]
                 if s["id"] == step_id).get("panel") or []
@@ -238,9 +228,6 @@ def _dispatch_review(child_wid, verdict="pass", findings="none: waived: clean",
         _fill_review(panelist, verdict, findings)
         cli.main([panelist, "submit"])
         cli.main([panelist, "close"])
-    _fill_route(child_wid, resolution or
-                ("rework" if verdict == "revise" else "close"))
-    cli.main([child_wid, "submit"])
     return step_id
 
 

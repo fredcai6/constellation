@@ -4,8 +4,8 @@
 #
 # Four beats: open → implement → review → close. `review` is `work`'s own
 # transition, a two-voices step the same shape as run-an-issue's plan seam:
-# a panel the assembly declares reads the diff, and the conductor disposes of
-# the round on ROUTE.toml. Nobody chooses the readers -- they are written
+# a panel the assembly declares reads the diff, and the engine routes
+# the verdict. Nobody chooses the readers -- they are written
 # here, so the engine mints them with the round (ruling, 2026-09-25: an
 # agent copying three fixed blocks into a form is work the engine owns).
 
@@ -16,71 +16,38 @@ conductor = "gate-conductor"
 id = "work"
 interior = "steps"
 step-form = "skills/implementer/forms/IMPLEMENT.toml"
-# This segment has no rework-form, so every refill is another pass at the same
-# diff. Two reworks succeed -- the first and second reviews each send the
-# diff back for another pass -- and the third review's own revise reaches
-# the impasse form instead of minting a fourth round (ruling, 2026-09-02: at
-# most three critic dispatches per artifact).
-impasse-after = 2
-impasse-form = "forms/IMPASSE.toml"
+# No rework-form, so every refill is another pass at the same diff, carrying
+# the panel's findings. No impasse form either: nobody sits in the gate to rule
+# on a loop, so the loop's end is a pause up to the parent. Three sent-back
+# rounds in a row with none released is the ceiling (ruling, 2026-09-02: at
+# most three critic dispatches per artifact) -- counted as the rounds landed
+# since the review last released one, within this gate's own run (issue113).
 worker = "implementer"
 model = "standard"
-decides = "ruling"     # IMPASSE.toml's; IMPLEMENT.toml has no such field
-# A ceiling on the rounds this seam sends back in a row within this gate's
-# own run (issue113): counted as the rounds landed since the review last
-# released one -- a `pass` or `close` -- so the count is the loop itself,
-# never the gate's whole history. Outranks `impasse-after` where both
-# would fire on the same send-back.
-round-cap = 5
-
-  [[segment.outcome]]
-  value = "advance"
-  # `transition` mints this segment's route form alone -- one disposal of the
-  # live revise, no panel to argue with (`_mint_transition` never mints one),
-  # and `close` there walks the gate to GATE_CLOSE.
-  does = "transition"
-
-  [[segment.outcome]]
-  value = "rework"
-  does = "rework"     # another implement round; no rework-form here, so step-form again
-
-  [[segment.outcome]]
-  value = "up"
-  does = "pause"     # mints an ask into the parent and a marker here; see [pause-gate]
+round-cap = 3
 
 [segment.transition]
 id = "review"
-form = "forms/ROUTE.toml"
 # Anchored because a gate reaching close without review has graded its own
 # work: amending this away stays one journaled step, but it is loud in the
 # ledger and in the parent's adjudication view.
 anchor = true
-# Two voices: the panel reads the diff and returns, and neither of its two
-# words acts on its own -- both resolve to `release`, which mints nothing and
-# leaves the step open, so every round is disposed of on ROUTE.toml. There
-# is no third verdict word -- a root objection is a revise finding -- and
-# `rework` is what carries one back into another implement round.
-decides = "resolution"
+# No form: the engine routes the panel's merged verdict alone. A `pass`
+# releases and the run walks on to close; a `revise` sends the findings (and
+# the implementer's declared deviations) into another implement round; the
+# round-cap pauses the gate up to its parent. Nobody fills a judgment.
+decides = "verdict"
+# A refused round (a reader's form unreadable) is no verdict to route: the
+# step stays open rather than walking the gate to close on it.
+hold-refusal = true
 
   [[segment.transition.outcome]]
   value = "pass"
-  does = "release"     # the panel's own word; the form is what releases the round
+  does = "release"
 
   [[segment.transition.outcome]]
   value = "revise"
-  does = "release"     # likewise -- the findings are the record, the form is the ruling on them
-
-  [[segment.transition.outcome]]
-  value = "rework"
-  does = "rework"     # another implement round, the blocking findings as its prefill
-
-  [[segment.transition.outcome]]
-  value = "close"
-  does = "release"     # mints nothing; the run walks on to GATE_CLOSE
-
-  [[segment.transition.outcome]]
-  value = "up"
-  does = "pause"     # an ask into the parent, and a marker here; see [pause-gate]
+  does = "rework"
 
   # One criterion per panelist, the same rule as run-an-issue's panels: three
   # fresh-context readers disagreeing is a panel; one reader holding three

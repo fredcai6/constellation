@@ -25,12 +25,10 @@ from engine import cli, review_yield, run as runmod
 
 from test_nesting import (
     _dispatch_and_close_plan, _fill_consolidate, _fill_open, _fill_plan_to_execute,
-    _rule_impasse, _work_the_board,
+    _work_the_board,
 )
-from test_select_mint import _drive_gate_through
 from test_two_voices import _dispatch_critic
 from test_verdict_panels import _fill_review, _open_gate, _open_panelist, _review_step
-from test_verdict_route import _route_with_calls
 
 
 LENSES = ["tests", "shape", "claims"]
@@ -66,37 +64,18 @@ def test_a_rework_rounds_single_reader_gets_the_blocking_finding(workdir, capsys
         cli.main([panelist, "submit"])
         cli.main([panelist, "close"])
 
-    _route_with_calls("g1", "rework", ("gap: the bound is off by one", "blocking"))
-    cli.main(["g1", "submit"])
-
+    # no form: the merged revise sends the round back by itself
     st = runmod.state("g1")
     fresh_review = next(s for s in st["steps"] if s["id"] != review and s.get("panel"))
     assert len(fresh_review["panel"]) == 1
     assert fresh_review["panel"][0]["criteria"].startswith("rework:")
-    assert fresh_review["prefill"]["findings"] == "gap: the bound is off by one"
+    assert "gap: the bound is off by one" in fresh_review["prefill"]["findings"]
 
     # the panelist actually opened reads the same finding as its own orders,
     # not only the step's own record of it
     panelist = _open_panelist("g1", fresh_review["id"])
     pst = runmod.state(panelist)
     assert "gap: the bound is off by one" in pst["prefill"]["findings"]
-
-
-# -- (c) an impasse `advance` mints ROUTE.toml alone, with no panel --------
-
-
-def test_an_impasse_advance_mints_route_alone_with_no_panel(workdir, capsys):
-    _drive_gate_through("g1", 3)
-    capsys.readouterr()
-    st = runmod.state("g1")
-    assert st["current"]["form"] == "forms/IMPASSE.toml"
-
-    _rule_impasse("g1", ruling="advance", why="the diff stands as it is over the live revise")
-    capsys.readouterr()
-
-    st = runmod.state("g1")
-    assert st["current"]["form"] == "forms/ROUTE.toml"
-    assert not st["current"].get("panel")
 
 
 # -- (d) the gate seam's yield label is `review` ---------------------------

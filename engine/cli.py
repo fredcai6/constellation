@@ -4852,7 +4852,7 @@ def _act_on_verdicts(pwid, step_id):
     #   panel step minted apart from its transition have its merged verdict
     #   checked against the segment's own outcome table -- a value that
     #   table never declares, so closing the panel's own step refused.
-    field = t.get("decides") if step.get("form") == t.get("form") else ""
+    field = t.get("decides") if (step.get("form") or "") == (t.get("form") or "") else ""
     outcome = _outcome(asm, step, {field: verdict}, pst) if field else None
     if not outcome:
         return
