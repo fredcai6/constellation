@@ -1,6 +1,5 @@
 # Transition: plan → execute. Owned by run-an-issue; filled by whoever
-# conducts the issue. Ruling 3 (2026-09-02): mirrors run-a-gate's own
-# review/ROUTE.toml shape. Two voices on every fresh cut -- the run's
+# conducts the issue. Ruling 3 (2026-09-02): an issue-level route form. Two voices on every fresh cut -- the run's
 # opening one, the re-cut after each gate lands, a replan's, a rewrite's
 # (2026-09-26): the critic panel reads the plan and rules first -- both of
 # its words release, so nothing mints on the panel's say alone -- and this

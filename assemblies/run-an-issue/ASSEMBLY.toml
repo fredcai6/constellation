@@ -71,11 +71,10 @@ validates = "board"   # refuses an open row or a self-answered decision on a rel
 # and cut the wrong gate -- one whole round, and a workaround paragraph in
 # the round after it naming three fields to disregard.
 carries = ["spec", "key-terms", "settle", "obligations", "rungs"]
-# Follow-up to ruling 3, 2026-09-03: mirrors run-a-gate's own review/ROUTE.toml
-# and plan-to-execute's shape above. The critic panel's own two words are
+# Follow-up to ruling 3, 2026-09-03: mirrors plan-to-execute's shape above. The critic panel's own two words are
 # both inert (`release`, below), so the step stays open on either verdict --
 # the conductor reads every finding and says where the round goes, the same
-# as the other two route forms do.
+# as the other route forms do.
 # One look (`[one-look]`, engine/cli.py): the panel reads each fresh spec --
 # the opening one and a rewrite's -- never an incorporation's pass.
 panel-rounds = "fresh"
@@ -157,10 +156,10 @@ model = "standard"
 anchor = true
 form = "forms/PLAN_TO_EXECUTE.toml"
 filler = "conductor"
-# Ruling 3 (2026-09-02): mirrors run-a-gate's review/ROUTE.toml shape. The
+# Ruling 3 (2026-09-02): mirrors the issue-level route-form shape. The
 # critic panel's own two words are both inert (`release`, below), so the
 # step stays open on either verdict -- the conductor reads every finding and
-# says where the round goes, the same as run-a-gate's route form does.
+# says where the round goes, as the issue's other route forms do.
 # `projects` still fires off this same submit, but conditionally now:
 # `_mint_projected_gate` (engine/cli.py) mints only where the submit names a
 # `plan`, since this form's own `incorporate`, `rewrite` and `up` also

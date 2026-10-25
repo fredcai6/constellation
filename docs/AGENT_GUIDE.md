@@ -123,6 +123,11 @@ map through the palette; each entry carries its own note on what it costs and wh
 written the way it is. `pytest.ini` keeps the agent evals out of the default run, so reaching
 them is a choice: `palette:validate`, or `pytest evals`. They drive a real model.
 
+`pytest` (and so `palette:test`) removes inherited `CONSTELLATION_BOUND`,
+`CONSTELLATION_FILLS`, `CONSTELLATION_SESSION`, `PI_SESSION_FILE` and `PYTHONPATH`
+in `tests/conftest.py`, so running it from inside a live workflow cannot re-aim
+the suite; tests that need a binding set it themselves.
+
 ## Before you write
 
 - `standards/prose.md` — Rule 2 is the one that bites: one name for one thing, backed by

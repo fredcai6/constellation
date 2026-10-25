@@ -65,6 +65,16 @@ child's returns — a gate's, a spike's — open the artifact it names or re-run
 the check it recorded. The record shows an output, not a promise; treat it
 as one.
 
+**Each gate has three owners; yours is the parent's.** You drive and dispatch;
+the engine routes mechanically and no persistent gatekeeper agent stands
+beside it. The implementer owns the build and its proof, and the reviewer
+owns the complete independent technical review of the diff. At adjudication
+you check only that a review happened for the current work, that the work
+traces to the objective you assigned, that each finding has a disposition
+(repaired or ruled), and that evidence pointers resolve. You do not
+re-derive the technical diff; purpose and plan adjudication, asks up for authority,
+and mechanical routing stay as they are.
+
 **The gate judged its obligations; you judge its purpose.** A gate's
 evidence rests on something — a fixture, a constant, a claim an earlier gate
 made true — and the spec opens with the chain of purpose those claims form.

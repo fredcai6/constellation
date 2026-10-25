@@ -2,7 +2,9 @@
 
 Work IMPLEMENT.toml, the form `status` hands you: read the gate spec it
 renders as your orders, make the change, fill the fields, submit. The diff is
-the whole job, and it is one round of a gate somebody else conducts.
+the whole job, and it is one round of a gate somebody else conducts. You own
+the build and its proof; an independent reviewer owns the technical review,
+and the parent conductor owns driving and dispatch.
 
 ## Author the intent layer
 

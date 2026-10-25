@@ -34,6 +34,25 @@ from gitremote import init_checkout
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
 
+# [tests-scrub-inherited-workflow-env]
+# Rationale: this suite is launched from inside live Constellation runs, and
+#   an inherited CONSTELLATION_BOUND / _FILLS / _SESSION or PYTHONPATH silently
+#   re-aims every journal and subprocess the tests start. Scrubbing once in
+#   pytest_configure, the one entry every `pytest` / `palette:test` launch
+#   passes, needs no wrapper. Fixtures that need a binding set it themselves
+#   afterwards; product workers still inherit through the engine, untouched.
+# Rejected: a wrapper script or container -- a second entry people can bypass.
+# Rejected: scrubbing sys.path -- the repo's own pytest.ini `pythonpath = .`
+#   already supplies imports; only the environment children inherit is cleaned.
+_INHERITED_WORKFLOW_ENV = ("CONSTELLATION_BOUND", "CONSTELLATION_FILLS",
+                           "CONSTELLATION_SESSION", "PI_SESSION_FILE", "PYTHONPATH")
+
+
+def _scrub_inherited_workflow_env():
+    for name in _INHERITED_WORKFLOW_ENV:
+        os.environ.pop(name, None)
+
+
 # [workdir-substitutes-dispatch]
 # Rationale: `workdir` copies this repo's own `constellation.toml`
 #   verbatim, and that file's `[commands]` carries a real `dispatch` entry
@@ -154,7 +173,9 @@ def _tmpfs_temproot():
 def pytest_configure(config):
     """Point pytest's temp root at tmpfs when there is one, unless the caller
     already chose a location (`--basetemp`, or an environment that names one
-    for its own reasons -- CI writing somewhere it can collect afterward)."""
+    for its own reasons -- CI writing somewhere it can collect afterward).
+    It also scrubs inherited workflow bindings, see `_INHERITED_WORKFLOW_ENV`."""
+    _scrub_inherited_workflow_env()
     if config.getoption("basetemp") or os.environ.get("PYTEST_DEBUG_TEMPROOT"):
         return
     root = _tmpfs_temproot()

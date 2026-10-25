@@ -70,3 +70,11 @@ def test_a_refused_round_is_not_routed_and_does_not_reach_close(workdir, capsys)
     st = runmod.state("g1")
     assert st["current"]["id"] == review
     assert review not in st["done"]
+
+
+def test_reviewer_form_names_no_gate_conductor_or_route_form():
+    text = (REPO / "skills/reviewer/forms/REVIEW.toml").read_text().lower()
+    for stale in ("gate's conductor", "gate conductor", "route form", "gate's own conductor"):
+        assert stale not in text
+    assert "mechanically" in text and "parent" in text
+    assert "out-of-scope" in text and "blocking" in text

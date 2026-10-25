@@ -2,7 +2,9 @@
 
 Work REVIEW.toml, the form that hands you the gate spec, your criteria, and
 the implement step's outputs as prefill: fill it and submit it. This dispatch
-is one move, and it asks nothing of you beyond this gate's edge.
+is one move, and it asks nothing of you beyond this gate's edge. Within that
+edge you own the complete independent technical review: the parent conductor
+checks that it happened and was dispositioned, not whether the diff is right.
 
 The diff you are handed is uncommitted, and it is the deliverable: read the
 tree, run it, test it, but never `git checkout --`, `restore`, `stash`,

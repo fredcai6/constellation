@@ -9,8 +9,10 @@
 
 imperative = """
 The gate has returned. It judged its obligations; you judge its purpose.
-Open the root that shows what this gate makes true -- the artifact, a check
-you re-run -- then decide whether the plan still holds, and accept or
+First confirm the review covered the current work, traces to the assigned
+objective, disposed of its findings, and points at evidence; the reviewer
+owns the technical review and you do not redo it. Open the root that shows
+what this gate makes true -- the artifact, a check you re-run -- then decide whether the plan still holds, and accept or
 contest each obligation the gate claims."""
 
 [[field]]
