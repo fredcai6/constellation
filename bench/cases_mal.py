@@ -34,18 +34,20 @@ def parse(text):
 
 
 def to_mal(cases):
-    """The test file, and for each case the line its input sits on."""
+    """The test file, and for each case the lines it occupies (first, last):
+    the runner names a failing test by the last line it read for it."""
     lines, at = [], []
     for typed, expect in cases:
-        at.append(len(lines) + 1)
+        first = len(lines) + 1
         lines.append(typed)
         m = re.fullmatch(r"/(.*)/", expect)
         if m:
-            lines.append(";/" + m.group(1))
-            continue
-        parts = expect.split("\\n")
-        lines += [";/" + re.escape(p) for p in parts[:-1]]
-        lines.append(";=>" + parts[-1])
+            lines.append(";/.*(?:" + m.group(1) + ").*")     # the runner matches the whole line
+        else:
+            parts = expect.split("\\n")
+            lines += [";/" + re.escape(p) for p in parts[:-1]]
+            lines.append(";=>" + parts[-1])
+        at.append((first, len(lines)))
     return "\n".join(lines) + "\n", at
 
 
@@ -72,7 +74,7 @@ def failed_cases(impl, tests_dir, runtest, stage, at, timeout=300):
     bad_lines = {int(n) for n in re.findall(r"^(?:SOFT )?(?:FAILED|TIMED OUT) TEST \(line (\d+)\)", out, re.M)}
     ran = re.search(r"^\s*(\d+): executed tests", out, re.M)
     executed = int(ran.group(1)) if ran else 0
-    bad = {i for i, line in enumerate(at) if line in bad_lines}
+    bad = {i for i, (lo, hi) in enumerate(at) if any(lo <= n <= hi for n in bad_lines)}
     return bad | set(range(executed, len(at)))      # cases never reached count as not passed
 
 
