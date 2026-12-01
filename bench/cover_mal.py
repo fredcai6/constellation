@@ -64,9 +64,15 @@ def gate_shows(rundir):
     return out
 
 
+def case_files(rundir):
+    """Every step's cases file, where a run wrote its cases to files."""
+    return {p.stem: p.read_text(errors="replace")
+            for p in pathlib.Path(rundir).glob("work/cases/*.txt")}
+
+
 def cover(rundir, source, stages):
     vocab = vocabulary(source)
-    shows = gate_shows(rundir)
+    shows = gate_shows(rundir) or case_files(rundir)
     named = set().union(*(features(t, vocab) for t in shows.values())) if shows else set()
     rows, need_all = [], set()
     for stage in stages:

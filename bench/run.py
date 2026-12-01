@@ -12,7 +12,7 @@ it cost (wall time, dollars, tokens, tool calls, by role) and what it earned
 (per-stage test counts). The final working directory is kept beside it, so a
 score can be re-derived without running the model again.
 """
-import argparse, datetime, json, os, pathlib, shutil, signal, subprocess, time, tomllib
+import argparse, datetime, json, os, pathlib, re, shutil, signal, subprocess, time, tomllib
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -253,7 +253,122 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
             "engine_copy_changed": changed}
 
 
-ARMS = {"plain": run_plain, "engine": run_engine}
+STAGED_PLANNER = """You are the planner. Your one job is to say, for each step of this task, what shows it is done. You write no code and no tests.
+
+Read TASK.md and guide.md in this directory. For each of the eleven steps TASK.md names, write the file cases/<step name>.txt (for example cases/step4_if_fn_do.txt).
+
+Each line of a cases file is one case: what a person types at that step's prompt, then ` => `, then what the REPL prints back for it. The lines of one file are typed in order into one session of that step, so a definition made on one line is there for the lines after it. Where the printed text cannot be known exactly (an error message), write the expected part as a regular expression between slashes: `(abc 1 2) => /abc.*not found/`. Where a line prints several lines, join them with a literal \\n.
+
+Take the cases from guide.md: go through its text for the step, section by section, and give every behaviour it states a case, using its own examples where it has them. A behaviour the guide lets a builder put off still gets a case in the first step whose own required behaviour stands on it. Where the guide gives no example, write the case yourself and end its line with ` ; mine`. This is the list each step is built and checked against: a sample of it is not the list, and a line no one could type is not a case.
+
+Your turn ends when all eleven files exist. Reply with the number of cases in each."""
+
+STAGED_TESTER = """You are a test writer. Your one job is to turn the cases in cases/{stage}.txt into tests in tests/test_{stage}.py. You write no interpreter code and you do not change the cases.
+
+TASK.md says how a step is run: `STEP={stage} ./run`, a REPL that prints the prompt `user> `, reads a line, prints the result, and repeats. The format of a cases file: each line is `<what is typed> => <what is printed back>`; lines are typed in order into one session, so earlier lines' definitions are there for later ones; an expected part between slashes is a regular expression; a literal \\n separates printed lines; a trailing ` ; mine` is a note, not part of the case.
+
+Write tests/test_{stage}.py with Python's unittest (not pytest), one test per case, each named so its line number in the cases file shows (test_line_007...). A test starts `./run` from the repository root with STEP={stage} as a subprocess, types every line of the file up to and including its own, and checks what was printed back for its own line. Give each subprocess a timeout so a hung REPL fails the test and does not hang it. Keep everything the tests need inside that one file.
+
+Nothing is built yet, so run `python3 -m unittest tests.test_{stage}` once and confirm every test fails because the program is missing or wrong, not because the test file itself is broken. A case you cannot turn into a test goes in tests/UNTESTED.md as one line: the step, the case, and why.
+
+Your turn ends when the test file exists and you have run it once."""
+
+STAGED_CODER = """You are the implementer for one step of this task: {stage}. Your one job is to make that step's tests pass. You do not write or change tests or cases.
+
+Read TASK.md, then the section of guide.md for this step. The tests in tests/test_{stage}.py are what this step is built against; they were written from cases/{stage}.txt before any code existed. Build {stage}.py and whatever shared modules it needs{first} so that `python3 -m unittest tests.test_{stage}` passes, and so that the steps before it still pass their own tests ({earlier}).
+
+Do not edit anything under tests/ or cases/. If you believe a test is wrong, leave it and add one line to NOTES.md: the test, and why.
+
+Above each function or class you write or change, say why it is the way it is, in this form:
+
+    # [short-slug-naming-its-purpose]
+    # Rationale: why it is built this way.
+    # Rejected: an alternative you weighed and why it loses. Only where there was one.
+    # Limit: what it knowingly does not handle. Only where there is one.
+
+Write those while you make the choice, in the code's own terms; they must still read true to someone who never saw this task's paperwork.
+
+Your turn ends when this step's tests pass, or when you can get no further. Your last message says which, and lists any tests still failing."""
+
+STAGED_REWORK = """You are the implementer for one step of this task: {stage}. An earlier session built it and some of its tests still fail. Your one job is to make them pass. You do not write or change tests or cases.
+
+The failing tests, as `python3 -m unittest tests.test_{stage}` reported them:
+
+{failures}
+
+Read the failing tests in tests/test_{stage}.py and the section of guide.md for this step, fix the code, and run the step's tests and the earlier steps' tests ({earlier}) before you stop. Do not edit anything under tests/ or cases/; a test you believe is wrong gets one line in NOTES.md saying which and why. Keep the `# [slug]` / `# Rationale:` / `# Rejected:` / `# Limit:` comments true to the code as you leave it.
+
+Your turn ends when this step's tests pass, or when you can get no further."""
+
+
+def own_tests(workdir, stage, timeout=600):
+    """Run one step's own tests from outside any agent: the verify step."""
+    try:
+        r = subprocess.run(["python3", "-m", "unittest", f"tests.test_{stage}"], cwd=workdir,
+                           capture_output=True, text=True, timeout=timeout,
+                           env={k: v for k, v in os.environ.items() if k != "PYTEST_PLUGINS"})
+    except subprocess.TimeoutExpired:
+        return {"ran": 0, "failed": None, "ok": False, "tail": f"timed out after {timeout}s"}
+    out = r.stdout + r.stderr
+    ran = re.search(r"^Ran (\d+) tests?", out, re.M)
+    bad = sum(int(n) for n in re.findall(r"(?:failures|errors)=(\d+)", out))
+    return {"ran": int(ran.group(1)) if ran else 0, "failed": bad,
+            "ok": r.returncode == 0 and bool(ran) and int(ran.group(1)) > 0,
+            "tail": "\n".join(l for l in out.splitlines() if l.startswith(("FAIL:", "ERROR:")))[:3000]
+                    or out[-1500:]}
+
+
+def run_staged(task, taskdir, src, workdir, model, limits, rundir):
+    """Decompose, develop, verify, with one job a session and no conductor:
+    a planner writes the cases for every step, test writers turn each step's
+    cases into tests in parallel, then one implementer per step builds to its
+    tests, and this harness runs those tests between sessions. A step whose
+    tests still fail gets one rework session with the failures as its orders."""
+    from concurrent.futures import ThreadPoolExecutor
+    prepare(task, taskdir, src, workdir)
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_PLUGINS"}
+
+    def session(brief, log):
+        if limits.hit:
+            return
+        cmd = ([codex_wrapper(workdir, nested=False), model, brief] if limits.agent == "codex" else
+               ["claude", "-p", brief, "--model", model, *TOOLS, "--append-system-prompt",
+                harness.HEADLESS, "--setting-sources", "project", "--strict-mcp-config"])
+        limits.run(cmd, workdir, env, rundir / log)
+
+    stages, phases, t = task["stages"], {}, time.time()
+    session(STAGED_PLANNER, "session-planner.log")
+    phases["plan_seconds"] = round(time.time() - t); t = time.time()
+    cases = {s: len([l for l in (workdir / "cases" / f"{s}.txt").read_text().splitlines() if "=>" in l])
+             if (workdir / "cases" / f"{s}.txt").exists() else 0 for s in stages}
+    (workdir / "tests").mkdir(exist_ok=True)
+    (workdir / "tests" / "__init__.py").touch()
+    with ThreadPoolExecutor(max_workers=int(os.environ.get("WS_JOB_CORES", "3"))) as pool:
+        list(pool.map(lambda s: session(STAGED_TESTER.format(stage=s), f"session-tests-{s}.log"),
+                      [s for s in stages if cases[s]]))
+    phases["tests_seconds"] = round(time.time() - t); t = time.time()
+    verify = {}
+    for i, s in enumerate(stages):
+        if not (workdir / "tests" / f"test_{s}.py").exists():
+            verify[s] = {"note": "no tests were written"}
+            continue
+        earlier = ", ".join(f"tests.test_{e}" for e in stages[:i]) or "none yet"
+        first = ", and the executable ./run TASK.md specifies" if i == 0 else ""
+        session(STAGED_CODER.format(stage=s, earlier=earlier, first=first), f"session-code-{s}.log")
+        got = own_tests(workdir, s)
+        verify[s] = {"first": {k: got[k] for k in ("ran", "failed", "ok")}}
+        if not got["ok"] and not limits.hit:
+            session(STAGED_REWORK.format(stage=s, earlier=earlier, failures=got["tail"]),
+                    f"session-rework-{s}.log")
+            again = own_tests(workdir, s)
+            verify[s]["after_rework"] = {k: again[k] for k in ("ran", "failed", "ok")}
+    phases["code_seconds"] = round(time.time() - t)
+    regress = {s: own_tests(workdir, s) for s in stages if (workdir / "tests" / f"test_{s}.py").exists()}
+    return {"work": workdir, "cases": cases, "own_tests": verify, **phases,
+            "own_tests_at_end": {s: {k: v[k] for k in ("ran", "failed", "ok")} for s, v in regress.items()}}
+
+
+ARMS = {"plain": run_plain, "engine": run_engine, "staged": run_staged}
 
 
 def main():
@@ -324,7 +439,7 @@ def main():
     rec["with_deferred_passing"] = sum(s.get("with_deferred_passing", 0) for s in stages)
     rec["with_deferred_total"] = sum(task.get("stage-tests-with-deferred", []))
     rec["trace"] = tracemod.trace(rundir / "work")
-    if a.task == "mal" and rec["arm"] == "engine":
+    if a.task == "mal" and rec["arm"] in ("engine", "staged"):
         rec["cover"] = cover_mal.cover(rundir, src, task["stages"])
     json.dump(rec, open(rundir / "record.json", "w"), indent=1)
     brief = {k: rec.get(k) for k in (
