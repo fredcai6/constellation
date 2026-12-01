@@ -131,9 +131,53 @@ def units(first_line, text):
     return out
 
 
+PUT_OFF = re.compile(r"#{3,5}\s*(Deferrable|Optional)")
+NAME = re.compile(r"[a-z*!?<>=+\-/][a-z0-9*!?<>=+\-/]*")
+
+
+def put_off_lines(first_line, text):
+    """The guide.md line numbers of a section that sit under a heading saying
+    a builder may put the work off."""
+    out, off = set(), False
+    for n, line in enumerate(text.splitlines(), first_line):
+        if PUT_OFF.match(line):
+            off = True
+        elif re.match(r"#{2,3}\s", line) and not line.startswith("####"):
+            off = False
+        if off:
+            out.add(n)
+    return out
+
+
+def stood_on(secs, stages):
+    """What a script can read off the guide about one part standing on
+    another: a name first introduced where a builder may put the work off,
+    and then called -- `(name ...)` -- in a later step's required text.
+    `{stage: {name: [steps that use it]}}`. No model is asked; this is the
+    judgement "this belongs here because a later part needs it", computed."""
+    off = {s: put_off_lines(*secs[s]) for s in stages}
+    part = {}
+    for s in stages:
+        first, text = secs[s]
+        lines = list(enumerate(text.splitlines(), first))
+        part[s] = ("\n".join(l for n, l in lines if n not in off[s]),
+                   "\n".join(l for n, l in lines if n in off[s]))
+    seen, out = set(), {s: {} for s in stages}
+    for i, s in enumerate(stages):
+        for name in re.findall(r"`([^`\s]+)`", part[s][1]):
+            if name in seen or len(name) < 2 or not NAME.fullmatch(name):
+                continue
+            seen.add(name)
+            call = re.compile(r"\(\s*" + re.escape(name) + r"[\s)]")
+            users = [u for u in stages[i + 1:] if call.search(part[u][0])]
+            if users:
+                out[s][name] = users
+    return out, off
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--variant", required=True, choices=["whole", "per-step", "units", "units-edges"])
+    ap.add_argument("--variant", required=True, choices=["whole", "per-step", "units", "units-edges", "units-deps"])
     ap.add_argument("--agent", default="codex", choices=["claude", "codex"])
     ap.add_argument("--model", default="gpt-6-luna")
     ap.add_argument("--budget-usd", type=float, default=2.0)
@@ -175,12 +219,22 @@ def main():
         (workdir / "guide" / "intro.md").write_text(secs["intro"][1] + "\n")
         (workdir / "units").mkdir()
         cut = {}
+        needs, off = stood_on(secs, stages)
+        deps = a.variant == "units-deps"
         for s in stages:
             first, text = secs[s]
             (workdir / "guide" / f"{s}.md").write_text(text + "\n")
             cut[s] = units(first, text)
-            (workdir / "units" / f"{s}.txt").write_text("".join(
-                f"U{i:02d} [guide.md lines {lo}-{hi}]\n{body}\n\n" for i, (lo, hi, body) in enumerate(cut[s], 1)))
+            def head(i, lo, hi, body):
+                note = ""
+                if deps and lo in off[s]:
+                    used = sorted({f"`{n}` is used by {', '.join(u)}" for n, u in needs[s].items()
+                                   if re.search(r"`" + re.escape(n) + r"`", body)})
+                    note = (" -- may be put off, BUT REQUIRED HERE: " + "; ".join(used)) if used \
+                        else " -- may be put off"
+                return f"U{i:02d} [guide.md lines {lo}-{hi}]{note}\n{body}\n\n"
+            (workdir / "units" / f"{s}.txt").write_text(
+                "".join(head(i, lo, hi, body) for i, (lo, hi, body) in enumerate(cut[s], 1)))
         if a.variant == "per-step":
             shutil.rmtree(workdir / "units")
             (workdir / "guide.md").unlink()
@@ -188,7 +242,14 @@ def main():
             shutil.rmtree(workdir / "guide")
             (workdir / "guide.md").unlink()
         brief = PER_STEP if a.variant == "per-step" else UNITS
-        with_units = a.variant in ("units", "units-edges")
+        if a.variant == "units-deps":
+            brief = UNITS.replace("Every unit number must appear in the file, as a case or as a `none` line.",
+                "Every unit number must appear in the file, as a case or as a `none` line. Some unit headings "
+                "say `may be put off`: the guide lets a builder leave that behaviour for later. Where such a "
+                "heading goes on to say `BUT REQUIRED HERE`, a later step is built on that behaviour, so it "
+                "counts in this step and its unit gets cases, never `none`. A unit that only says `may be put "
+                "off` still gets cases where you can write them.")
+        with_units = a.variant in ("units", "units-edges", "units-deps")
         workers = int(os.environ.get("WS_JOB_CORES", "3"))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             list(pool.map(lambda s: session(brief.format(stage=s), f"session-{s}.log"), stages))

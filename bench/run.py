@@ -294,10 +294,13 @@ def smoke(workdir, stage, timeout=8):
         ok, seen = read_until(rb"user> ", timeout)
         if not ok:
             return f"nothing like `user> ` was printed before input was typed (it printed {seen[-80:]!r})"
+        # A terminal echoes what is typed, so the answer is the SECOND `7`: one
+        # line for the echo, one for what the program printed back.
         os.write(fd, b"7\n")
-        ok, seen = read_until(rb"7[^\n]*\r?\n(.*\r?\n)?.*user> ", timeout)
+        ok, seen = read_until(rb"7[^\n]*\r?\n[^\n]*7[^\n]*\r?\n(.*\r?\n)?.*user> ", timeout)
         if not ok:
-            return f"after `7` was typed, no answer followed by a new prompt came back (it printed {seen[-120:]!r})"
+            return ("after `7` was typed, the program did not print `7` back and then a new prompt "
+                    f"(the terminal showed {seen[-120:]!r}, which includes the echo of what was typed)")
         return ""
     finally:
         try:
