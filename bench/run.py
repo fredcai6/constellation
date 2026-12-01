@@ -133,19 +133,29 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
             '[roles]\nplanner = "standard"\nimplementer = "standard"\nexcursion = "standard"\n'
             'reviewer = "standard"\nspec-writer = "standard"\n\n[roots]\ndocuments = ["TASK.md"]\n')
     prepare(task, taskdir, src, workdir, extra={"constellation.toml": toml})
+    # The run uses its own read-only copy of the engine at HEAD: the checkout
+    # can then change under a long run without changing the run, and an agent
+    # that writes to a path under the engine root is refused instead of
+    # rewriting a form for every agent after it.
+    engine = workdir.parent / f"{workdir.name}-engine"
+    engine.mkdir()
+    subprocess.run(f"git -C {ROOT} archive HEAD | tar -x -C {engine}", shell=True, check=True)
+    subprocess.run(["chmod", "-R", "a-w", str(engine)], check=True)
+    spine = str(engine / "spine")
     fakebin = workdir.parent / f"{workdir.name}-fakebin"
     fakebin.mkdir()
     (fakebin / "gh").write_text('#!/bin/sh\n[ "$1" = pr ] && [ "$2" = create ] && echo https://example.invalid/pr/1\nexit 0\n')
     (fakebin / "gh").chmod(0o755)
-    os.environ["PATH"] = f"{fakebin}:{ROOT}:{os.environ['PATH']}"
+    os.environ["PATH"] = f"{fakebin}:{engine}:{os.environ['PATH']}"
     env = {**os.environ, "CONSTELLATION_SESSION": "bench"}
 
-    harness.spine(workdir, "open", "run-an-issue", "--id", wid, "--title", "Implement mal in Python 3")
+    subprocess.run([spine, "open", "run-an-issue", "--id", wid, "--title", "Implement mal in Python 3"],
+                   cwd=workdir, env=env, check=True, capture_output=True, text=True)
     harness.response_path(workdir, wid).write_text(
         f'issue = "TASK.md"\n\nauthority = """{AUTHORITY}"""\n\n[[questions]]\n'
         'question = "What does TASK.md at the repository root ask for, and how will the result be graded?"\n'
         'type = "fact"\n')
-    brief = CONDUCTOR_BRIEF.format(wid=wid, skill=(ROOT / "skills/issue-conductor/SKILL.md").read_text())
+    brief = CONDUCTOR_BRIEF.format(wid=wid, skill=(engine / "skills/issue-conductor/SKILL.md").read_text())
     cmd = ["claude", "-p", brief, "--model", model, *TOOLS, "--append-system-prompt", harness.HEADLESS]
     archive = workdir / ".agent-work" / "archive" / wid
     sessions, idle, end = 0, 0, ""
@@ -157,7 +167,7 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
         end = ("closed" if archive.exists() else limits.hit or
                ("two conductor sessions in a row recorded nothing" if idle >= 2 else "") or
                ("conductor session cap" if sessions >= max_sessions else ""))
-    trace = subprocess.run([harness.SPINE, wid, "trace", "--yield"], cwd=harness.run_root(workdir),
+    trace = subprocess.run([spine, wid, "trace", "--yield"], cwd=harness.run_root(workdir),
                            capture_output=True, text=True, env=env)
     (rundir / "spine-trace.txt").write_text(trace.stdout + trace.stderr)
     # a closed run's worktree is gone and its work is on the run's branch; an
@@ -168,7 +178,10 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
                      "--count=1", "refs/heads", cwd=workdir)
         work = workdir.parent / f"{workdir.name}-final"
         git("worktree", "add", "--detach", str(work), branch, cwd=workdir)
-    return {"work": work, "conductor_sessions": sessions, "engine_end": end}
+    changed = subprocess.run(f"git -C {ROOT} archive HEAD | tar -d -C {engine} 2>&1 | head -20",
+                             shell=True, capture_output=True, text=True).stdout.strip()
+    return {"work": work, "conductor_sessions": sessions, "engine_end": end,
+            "engine_copy_changed": changed}
 
 
 ARMS = {"plain": run_plain, "engine": run_engine}

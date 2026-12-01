@@ -501,8 +501,20 @@ def brief(child_id, role, tier, runner, finish_form="", worktree="", branch=""):
     lines.append(f"    orders       {located(f'spine {child_id}')} -- run this first: "
                  "it prints your orders and the form you fill")
     close_cmd = located(f"spine {child_id} close")
+    # [the-brief-names-no-template-path]
+    # Rationale: a form's path under the engine root is the template, and the
+    #   brief prints that root two lines up. Told to "fill
+    #   skills/reviewer/forms/REVIEW.toml", a light reviewer joined the two and
+    #   wrote its verdict over the engine's own form; every reviewer after it
+    #   was handed a form with no notes and answered FAIL, ACCEPT and
+    #   REJECT_FIX where the engine reads pass or revise (bench run
+    #   mal-engine-light-20261130T220620-930). The response form's path is
+    #   the room's to print, so the brief gives the form's name and says where
+    #   the path comes from.
     if finish_form:
-        lines.append(f"    finishing:   fill {finish_form}, then: {close_cmd}")
+        name = finish_form.rsplit("/", 1)[-1]
+        lines.append(f"    finishing:   fill your response form ({name}; your orders print "
+                     f"its path), then: {close_cmd}")
     else:
         lines.append(f"    finishing:   {close_cmd}")
     # The posture rides in the brief itself. As a path to go and read, some

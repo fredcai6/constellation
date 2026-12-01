@@ -395,3 +395,15 @@ def test_a_brief_names_the_one_command_that_prints_a_child_s_orders():
     text = render.brief("issue53.g1.review.p3", "reviewer", "standard", "s",
                         finish_form="skills/reviewer/forms/REVIEW.toml")
     assert "spine issue53.g1.review.p3 -- run this first" in text
+
+
+def test_the_brief_names_a_panelists_form_by_name_never_by_its_template_path():
+    """A panelist's form arrives as a path under the engine root, which is the
+    template. The brief prints that root, so a path beside it reads as the
+    file to fill: the brief carries the form's name and leaves the response
+    form's path to the room."""
+    text = render.brief("d1.g1.review.p1", "reviewer", "standard", "some-model",
+                        "skills/reviewer/forms/REVIEW.toml")
+    line = next(l for l in text.splitlines() if "finishing:" in l)
+    assert "REVIEW.toml" in line
+    assert "skills/" not in line and "forms/" not in line
