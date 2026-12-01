@@ -259,21 +259,60 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
             "engine_copy_changed": changed}
 
 
-STAGED_PLANNER = """You are the planner. Your one job is to say, for each step of this task, what shows it is done. You write no code and no tests.
+SMOKE_FAILED = """Run at a terminal, the way TASK.md says a step is used, `STEP={stage} ./run` did not behave as a REPL: {what}
 
-Read TASK.md and guide.md in this directory. For each of the eleven steps TASK.md names, write the file cases/<step name>.txt (for example cases/step4_if_fn_do.txt).
+TASK.md: each step prints the prompt `user> `, reads one line from standard input, prints the result, and repeats until end of input. The prompt comes first, before anything is typed."""
 
-Each line of a cases file is one case: what a person types at that step's prompt, then ` => `, then what the REPL prints back for it. The lines of one file are typed in order into one session of that step, so a definition made on one line is there for the lines after it. Where the printed text cannot be known exactly (an error message), write the expected part as a regular expression between slashes: `(abc 1 2) => /abc.*not found/`. Where a line prints several lines, join them with a literal \\n.
 
-Take the cases from guide.md: go through its text for the step, section by section, and give every behaviour it states a case, using its own examples where it has them. A behaviour the guide lets a builder put off still gets a case in the first step whose own required behaviour stands on it. Where the guide gives no example, write the case yourself and end its line with ` ; mine`. This is the list each step is built and checked against: a sample of it is not the list, and a line no one could type is not a case.
+def smoke(workdir, stage, timeout=8):
+    """Use the step once the way a person would, at a terminal: is the prompt
+    there before anything is typed, and does a line typed get an answer and a
+    fresh prompt? "" when it does, else what went wrong. The steps' own tests
+    drive the program through pipes, where a REPL that reads before it
+    prompts looks the same as one that prompts first; at a terminal it is a
+    program that sits silent. This asks only what TASK.md states."""
+    import pty, select
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(workdir)
+        os.execvpe("./run", ["./run"], {**os.environ, "STEP": stage})
+    def read_until(pattern, seconds):
+        buf, end = b"", time.time() + seconds
+        while time.time() < end:
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buf += chunk
+                if re.search(pattern, buf):
+                    return True, buf
+        return False, buf
+    try:
+        ok, seen = read_until(rb"user> ", timeout)
+        if not ok:
+            return f"nothing like `user> ` was printed before input was typed (it printed {seen[-80:]!r})"
+        os.write(fd, b"7\n")
+        ok, seen = read_until(rb"7[^\n]*\r?\n(.*\r?\n)?.*user> ", timeout)
+        if not ok:
+            return f"after `7` was typed, no answer followed by a new prompt came back (it printed {seen[-120:]!r})"
+        return ""
+    finally:
+        try:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            os.close(fd)
+        except OSError:
+            pass
 
-Your turn ends when all eleven files exist. Reply with the number of cases in each."""
 
 STAGED_TESTER = """You are a test writer. Your one job is to turn the cases in cases/{stage}.txt into tests in tests/test_{stage}.py. You write no interpreter code and you do not change the cases.
 
 TASK.md says how a step is run: `STEP={stage} ./run`, a REPL that prints the prompt `user> `, reads a line, prints the result, and repeats. The format of a cases file: each line is `<what is typed> => <what is printed back>`; lines are typed in order into one session, so earlier lines' definitions are there for later ones; an expected part between slashes is a regular expression; a literal \\n separates printed lines; a trailing ` ; mine` or ` ; U07` (the unit of the guide a case came from) is a note, not part of the case, and a line starting with `#` is not a case.
 
-Write tests/test_{stage}.py with Python's unittest (not pytest), one test per case, each named so its line number in the cases file shows (test_line_007...). A test starts `./run` from the repository root with STEP={stage} as a subprocess, types every line of the file up to and including its own, and checks what was printed back for its own line. Give each subprocess a timeout so a hung REPL fails the test and does not hang it. Keep everything the tests need inside that one file.
+Write tests/test_{stage}.py with Python's unittest (not pytest), one test per case, each named so its line number in the cases file shows (test_line_007...). A test starts `./run` from the repository root with STEP={stage} as a subprocess, types every line of the file up to and including its own, and checks what was printed back for its own line. The REPL prints `user> ` before each read, so strip the prompts from what it printed before comparing, and never assert where a prompt falls. Give each subprocess a timeout so a hung REPL fails the test and does not hang it. Keep everything the tests need inside that one file.
 
 Nothing is built yet, so run `python3 -m unittest tests.test_{stage}` once and confirm every test fails because the program is missing or wrong, not because the test file itself is broken. A case you cannot turn into a test goes in tests/UNTESTED.md as one line: the step, the case, and why.
 
@@ -298,11 +337,11 @@ Your turn ends when this step's tests pass, or when you can get no further. Your
 
 STAGED_REWORK = """You are the implementer for one step of this task: {stage}. An earlier session built it and some of its tests still fail. Your one job is to make them pass. You do not write or change tests or cases.
 
-The failing tests, as `python3 -m unittest tests.test_{stage}` reported them:
+What is wrong, from running it:
 
 {failures}
 
-Read the failing tests in tests/test_{stage}.py and the section of guide.md for this step, fix the code, and run the step's tests and the earlier steps' tests ({earlier}) before you stop. Do not edit anything under tests/ or cases/; a test you believe is wrong gets one line in NOTES.md saying which and why. Keep the `# [slug]` / `# Rationale:` / `# Rejected:` / `# Limit:` comments true to the code as you leave it.
+Read tests/test_{stage}.py and the section of guide.md for this step, fix the code, and run the step's tests and the earlier steps' tests ({earlier}) before you stop. Do not edit anything under tests/ or cases/; a test you believe is wrong gets one line in NOTES.md saying which and why. Keep the `# [slug]` / `# Rationale:` / `# Rejected:` / `# Limit:` comments true to the code as you leave it.
 
 Your turn ends when this step's tests pass, or when you can get no further."""
 
@@ -347,7 +386,8 @@ def run_staged(task, taskdir, src, workdir, model, limits, rundir):
     if given:    # cases a planner bench run already wrote: the planner step is not repeated
         shutil.copytree(given, workdir / "cases")
     else:
-        session(STAGED_PLANNER, "session-planner.log")
+        from bench import planner as planner_bench      # one wording for the planner's job
+        session(planner_bench.WHOLE, "session-planner.log")
     phases["plan_seconds"] = round(time.time() - t); t = time.time()
     cases = {s: len([l for l in (workdir / "cases" / f"{s}.txt").read_text().splitlines() if "=>" in l])
              if (workdir / "cases" / f"{s}.txt").exists() else 0 for s in stages}
@@ -366,12 +406,16 @@ def run_staged(task, taskdir, src, workdir, model, limits, rundir):
         first = ", and the executable ./run TASK.md specifies" if i == 0 else ""
         session(STAGED_CODER.format(stage=s, earlier=earlier, first=first), f"session-code-{s}.log")
         got = own_tests(workdir, s)
-        verify[s] = {"first": {k: got[k] for k in ("ran", "failed", "ok")}}
-        if not got["ok"] and not limits.hit:
-            session(STAGED_REWORK.format(stage=s, earlier=earlier, failures=got["tail"]),
+        wrong = smoke(workdir, s)
+        verify[s] = {"first": {k: got[k] for k in ("ran", "failed", "ok")}, "smoke_first": wrong}
+        if (wrong or not got["ok"]) and not limits.hit:
+            failures = "\n\n".join(x for x in (SMOKE_FAILED.format(stage=s, what=wrong) if wrong else "",
+                                               got["tail"] if not got["ok"] else "") if x)
+            session(STAGED_REWORK.format(stage=s, earlier=earlier, failures=failures),
                     f"session-rework-{s}.log")
             again = own_tests(workdir, s)
             verify[s]["after_rework"] = {k: again[k] for k in ("ran", "failed", "ok")}
+            verify[s]["smoke_after_rework"] = smoke(workdir, s)
     phases["code_seconds"] = round(time.time() - t)
     regress = {s: own_tests(workdir, s) for s in stages if (workdir / "tests" / f"test_{s}.py").exists()}
     return {"work": workdir, "cases": cases, "cases_from": given, "own_tests": verify, **phases,
