@@ -1902,9 +1902,48 @@ def _drafts(st, step, form):
         rows = returned.get(f["drafted-by"])
         if isinstance(rows, list) and rows and all(isinstance(r, dict) for r in rows):
             if f.get("board") == "execution-state":
-                rows = [_gate_claim(r) for r in rows]
+                held = _held_by_queued_gates(st, step)
+                rows = [_claim_against_queue(_gate_claim(r), held) for r in rows]
             out[f["id"]] = rows
     return out
+
+
+# [a-queued-gate-holds-its-rows]
+# Rationale: an obligation worded for the whole issue ("all eleven step files
+#   exist") is built toward by several gates, and the first of them can
+#   truthfully say its own part is done. A first gate claimed every row
+#   `satisfied` for its slice, the conductor accepted the draft, and the
+#   settled board closed four queued gates with eight of eleven deliverables
+#   unbuilt (bench run mal-engine-light-20261130T202652-904). The planner
+#   knows which gate finishes a row and says so in the gate's `settles`; the
+#   engine can then compute what no claim can see from inside one gate --
+#   that a later gate still queued is cut to settle the row -- and drafts
+#   such a claim as `open`, the gate's own word kept after the colon.
+#   A cut that names no `settles` drafts exactly as before.
+# Rejected: refusing the conductor's `satisfied` on a held row. The draft is
+#   where a light conductor's ruling comes from; a conductor that contests it
+#   has ruled on purpose, and the settled board then closes the queue as
+#   `[settled-board-closes-the-queue]` says.
+def _held_by_queued_gates(st, step):
+    """`{row id: gate id}` for every execution-state row a gate still pending
+    in `step`'s segment, other than `step`'s own, is cut to settle."""
+    own = step.get("child", "")
+    held = {}
+    for s in st["steps"]:
+        if (not s.get("dispatches") or s.get("child") == own
+                or not _step_pending(s, st, step["segment"])):
+            continue
+        for row in str((s.get("prefill") or {}).get("settles", "")).replace(",", " ").split():
+            held.setdefault(row, s["id"])
+    return held
+
+
+def _claim_against_queue(row, held):
+    said = str(row.get("disposition", "")).strip()
+    gate = held.get(str(row.get("obligation", "")).strip())
+    if not gate or said.partition(":")[0].strip() != "satisfied":
+        return row
+    return {**row, "disposition": f"open: this gate's part is done; {gate} is cut to settle this row"}
 
 
 # [a-gate-claims-done-or-not]
@@ -4704,7 +4743,7 @@ def _mint_gates(wid, seg, gates, start=1):
 #   looks like next to a `rework`/`up`, generic off the outcome rather than
 #   off any one form's own artifact field name.
 # See: #27, #7
-_GATE_FIELDS = ("purpose", "scope", "proof", "gate-proof", "budget", "model", "direction")
+_GATE_FIELDS = ("purpose", "scope", "settles", "proof", "gate-proof", "budget", "model", "direction")
 
 
 # [projected-source]

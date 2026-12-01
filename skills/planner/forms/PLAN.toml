@@ -135,6 +135,16 @@ the five in `standards/approach.md` it serves."""
   note = "Where the change lives, and what is out of bounds."
 
   [[field.item]]
+  id = "settles"
+  optional = true
+  note = """
+The row ids from your orders' `obligations` (o1 o3) that are met in full
+once this gate lands. An obligation several gates build toward goes on the
+last gate that works on it, and on no earlier one: until that gate lands,
+the engine keeps the row open whatever an earlier gate claims. Leave it out
+where this gate finishes none."""
+
+  [[field.item]]
   id = "proof"
   kind = "proof"
   note = """
