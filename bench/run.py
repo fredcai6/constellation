@@ -438,7 +438,7 @@ def main():
     rec["tests_total"] = sum(task.get("stage-tests", []))
     rec["with_deferred_passing"] = sum(s.get("with_deferred_passing", 0) for s in stages)
     rec["with_deferred_total"] = sum(task.get("stage-tests-with-deferred", []))
-    rec["trace"] = tracemod.trace(rundir / "work")
+    rec["trace"] = {**tracemod.trace(rundir / "work"), "map": tracemod.map_report(rundir / "work", ROOT)}
     if a.task == "mal" and rec["arm"] in ("engine", "staged"):
         rec["cover"] = cover_mal.cover(rundir, src, task["stages"])
     json.dump(rec, open(rundir / "record.json", "w"), indent=1)
