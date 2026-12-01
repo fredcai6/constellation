@@ -343,7 +343,11 @@ def run_staged(task, taskdir, src, workdir, model, limits, rundir):
         limits.run(cmd, workdir, env, rundir / log)
 
     stages, phases, t = task["stages"], {}, time.time()
-    session(STAGED_PLANNER, "session-planner.log")
+    given = os.environ.get("BENCH_CASES_FROM")
+    if given:    # cases a planner bench run already wrote: the planner step is not repeated
+        shutil.copytree(given, workdir / "cases")
+    else:
+        session(STAGED_PLANNER, "session-planner.log")
     phases["plan_seconds"] = round(time.time() - t); t = time.time()
     cases = {s: len([l for l in (workdir / "cases" / f"{s}.txt").read_text().splitlines() if "=>" in l])
              if (workdir / "cases" / f"{s}.txt").exists() else 0 for s in stages}
@@ -370,7 +374,7 @@ def run_staged(task, taskdir, src, workdir, model, limits, rundir):
             verify[s]["after_rework"] = {k: again[k] for k in ("ran", "failed", "ok")}
     phases["code_seconds"] = round(time.time() - t)
     regress = {s: own_tests(workdir, s) for s in stages if (workdir / "tests" / f"test_{s}.py").exists()}
-    return {"work": workdir, "cases": cases, "own_tests": verify, **phases,
+    return {"work": workdir, "cases": cases, "cases_from": given, "own_tests": verify, **phases,
             "own_tests_at_end": {s: {k: v[k] for k in ("ran", "failed", "ok")} for s, v in regress.items()}}
 
 

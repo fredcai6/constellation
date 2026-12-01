@@ -202,11 +202,10 @@ def main():
     sc = rec["score"]
     brief = {"run_id": run_id, "variant": a.variant, "model": a.model, "sessions": rec["sessions"],
              "tokens_total": sum(rec["tokens"].values()), "cost_usd": rec["cost_usd"],
-             "wall_seconds": rec["wall_seconds"], "cases": sc["cases"],
-             "right": f"{sc['right']}/{sc['ran_on_reference']}",
-             "steps_reference_passes": sc["steps_reference_passes"],
-             "caught": f"{sc['caught']}/{sc['defective_steps']}",
-             "cried_wolf": f"{sc['cried_wolf']}/{sc['sound_steps']}",
+             "wall_seconds": rec["wall_seconds"], "cases": sc["cases"], "right": sc["right"],
+             "caught": f"{sc['caught']}/{sc['defective']}",
+             "caught_required": f"{sc['caught_required']}/{sc['defective_required']}",
+             "cried_wolf": f"{sc['wolf']}/{sc['sound']}",
              "behaviours_named": f"{rec['cover']['named']}/{rec['cover']['behaviours']}"}
     with open(pathlib.Path(a.out) / "INDEX.jsonl", "a") as f:
         f.write(json.dumps(brief) + "\n")
