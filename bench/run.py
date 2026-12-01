@@ -110,6 +110,8 @@ class Limits:
                 pass
 
 
+INSTALLED_ENGINE = pathlib.Path.home() / ".claude" / "constellation"
+
 CODEX_WRAPPER = """#!/bin/sh
 # One Codex session for the bench: `bench-agent <model> <brief>`.
 # The outermost session makes the sandbox and every session it starts stays
@@ -154,6 +156,11 @@ def codex_wrapper(workdir, nested):
                  # Codex runs commands in a login shell, which rebuilds PATH, so a
                  # stand-in `gh` ahead on PATH is not found; it is bound over the real one.
                  + (f" --ro-bind {bindir / 'gh'} {shutil.which('gh')}" if shutil.which("gh") else "")
+                 # The same login shell finds the installed engine's `spine` first. The
+                 # run's own engine copy is bound over the installed one, so every
+                 # session in the run uses the engine under test however it calls it.
+                 + (f" --ro-bind {seen[1]} {INSTALLED_ENGINE}" if INSTALLED_ENGINE.exists() else "")
+                 + " --unsetenv PYTEST_PLUGINS"
                  + f" -- {codex} --dangerously-bypass-approvals-and-sandbox")
     else:
         outer = f"{codex} --sandbox workspace-write"
@@ -292,6 +299,9 @@ def main():
         logs = (measure.codex_transcripts(workdir, started) if a.agent == "codex"
                 else measure.transcripts(workdir))
         (rundir / "transcripts.txt").write_text("\n".join(logs) + "\n")
+        # every session of an engine run should have used the run's own engine copy
+        foreign = sum(1 for p in logs if str(INSTALLED_ENGINE) in open(p, errors="replace").read()
+                      ) if a.arm == "engine" and a.agent == "claude" else None
         rec = {"run_id": run_id, "task": a.task, "task_commit": task["commit"],
                "arm": a.arm, "tier": a.tier, "agent": a.agent, "model": model,
                "engine_commit": git("rev-parse", "--short", "HEAD", cwd=ROOT),
@@ -299,6 +309,7 @@ def main():
                "started": started.isoformat(timespec="seconds"),
                "wall_seconds": round(wall), "limit_hit": limits.hit,
                "budget_usd": a.budget_usd, "timeout_seconds": a.timeout, **got,
+               "sessions_on_installed_engine": foreign,
                **measure.summarise(workdir, task.get("leak-patterns", []), a.agent, started)}
 
     stages = SCORERS[a.task](rundir / "work", src, task["stages"])
