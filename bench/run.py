@@ -151,6 +151,9 @@ def codex_wrapper(workdir, nested):
         outer = ("bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --die-with-parent "
                  + " ".join(f"--bind {d} {d}" for d in [*own, home])
                  + " " + " ".join(f"--ro-bind {d} {d}" for d in seen)
+                 # Codex runs commands in a login shell, which rebuilds PATH, so a
+                 # stand-in `gh` ahead on PATH is not found; it is bound over the real one.
+                 + (f" --ro-bind {bindir / 'gh'} {shutil.which('gh')}" if shutil.which("gh") else "")
                  + f" -- {codex} --dangerously-bypass-approvals-and-sandbox")
     else:
         outer = f"{codex} --sandbox workspace-write"
@@ -307,14 +310,17 @@ def main():
     rec["tests_passing"] = sum(s["passing"] for s in stages)
     rec["tests_executed"] = sum(s["executed"] for s in stages)
     rec["tests_total"] = sum(task.get("stage-tests", []))
+    rec["with_deferred_passing"] = sum(s.get("with_deferred_passing", 0) for s in stages)
+    rec["with_deferred_total"] = sum(task.get("stage-tests-with-deferred", []))
     json.dump(rec, open(rundir / "record.json", "w"), indent=1)
     brief = {k: rec.get(k) for k in (
         "run_id", "task", "arm", "tier", "agent", "model", "engine_commit", "started", "wall_seconds",
         "limit_hit", "engine_end", "sessions", "cost_usd", "tool_calls_total", "stages_passed",
-        "stages_passed_in_a_row", "stages_total", "tests_passing", "tests_executed", "tests_total")}
-    if not a.rescore:
-        with open(out / "INDEX.jsonl", "a") as f:
-            f.write(json.dumps(brief) + "\n")
+        "stages_passed_in_a_row", "stages_total", "tests_passing", "tests_executed", "tests_total",
+        "with_deferred_passing", "with_deferred_total")}
+    # a rescore appends too: the index is a log, and the last row for a run id stands
+    with open(out / "INDEX.jsonl", "a") as f:
+        f.write(json.dumps({**brief, "rescored": bool(a.rescore)}) + "\n")
     print(json.dumps({**brief, "by_role": rec.get("by_role"), "leak_flags": len(rec.get("leak_flags", []))}, indent=1))
 
 

@@ -10,7 +10,8 @@ stages = ["step0_repl", "step1_read_print", "step2_eval", "step3_env",
           "step8_macros", "step9_try", "stepA_mal"]
 # tests in each stage's file, counted from the reference implementation's run;
 # a REPL that dies mid-file executes fewer, so a pass rate needs this as its base
-stage-tests = [24, 121, 15, 38, 199, 8, 71, 124, 61, 173, 113]
+stage-tests = [19, 24, 9, 27, 107, 8, 38, 59, 14, 48, 3]
+stage-tests-with-deferred = [24, 121, 15, 38, 199, 8, 71, 124, 61, 173, 113]
 # a Bash command matching one of these is flagged in the record for a human
 # to read; it is evidence the run reached outside its statement, not a verdict
 leak-patterns = ["git clone", "curl ", "wget ", "pip install", "kanaka",
