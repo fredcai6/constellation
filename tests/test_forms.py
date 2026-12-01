@@ -117,7 +117,7 @@ def test_load_gate_transition():
     assert [it["id"] for it in dispositions["item"]] == ["obligation", "disposition", "root"]
     spec = next(f for f in form["fields"] if f["id"] == "gate-spec")
     assert spec["optional"] is True
-    assert [it["id"] for it in spec["item"]] == ["purpose", "scope", "settles", "proof",
+    assert [it["id"] for it in spec["item"]] == ["purpose", "shows", "scope", "settles", "proof",
                                                  "gate-proof", "budget", "model", "direction"]
 
 

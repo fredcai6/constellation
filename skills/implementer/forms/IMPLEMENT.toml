@@ -8,6 +8,10 @@ Make the change the gate spec in your orders describes.
   this gate are yours to build. The other nodes show what calls yours and
   what yours call. Build to the contracts at the edges; the inside of your
   nodes is yours to shape.
+- Your orders' `shows` lists the cases this gate is built against. Put
+  every one in the proof's own tests, run through the project's real entry
+  point, before you call the work done. A case you find wrong is a
+  deviation to declare, not one to drop.
 - You may make one change the spec did not name when all three hold: it is
   in a file this gate already touches, it needs no proof of its own, and
   reverting it alone would leave the gate's diff complete. Declare it in

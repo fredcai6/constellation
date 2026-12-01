@@ -4743,7 +4743,7 @@ def _mint_gates(wid, seg, gates, start=1):
 #   looks like next to a `rework`/`up`, generic off the outcome rather than
 #   off any one form's own artifact field name.
 # See: #27, #7
-_GATE_FIELDS = ("purpose", "scope", "settles", "proof", "gate-proof", "budget", "model", "direction")
+_GATE_FIELDS = ("purpose", "shows", "scope", "settles", "proof", "gate-proof", "budget", "model", "direction")
 
 
 # [projected-source]

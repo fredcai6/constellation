@@ -101,7 +101,7 @@ panel-binds = "revise"
   form = "skills/reviewer/forms/REVIEW.toml"
   worker = "reviewer"
   model = "standard"
-  criteria = "tests: are these the right tests, or could the work be substantially wrong while they pass -- and does anything watch the important thing pass through the whole project rather than only its pieces"
+  criteria = "tests: start from `shows` in your orders -- is every case there a test that runs through the project's real entry point and would fail if the case did? Name each case with no such test. Then: are these the right tests, or could the work be substantially wrong while they pass -- and does anything watch the important thing pass through the whole project rather than only its pieces"
 
   # `shape` is one question at two scales: placement against the existing
   # code and against the plan's call-tree, which the gate's prefill carries.
