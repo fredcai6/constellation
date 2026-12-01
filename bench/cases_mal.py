@@ -98,6 +98,12 @@ def evaluate(cases_dir, source, stages, runs_dir, workers=None):
         runtest = source / "runtest.py"
         impls = [(json.loads(p.read_text()), p.parent / "work")
                  for p in sorted(pathlib.Path(runs_dir).glob("mal-*/record.json"))]
+        # A fixed list of implementations keeps two planners' scores comparable
+        # as more runs land on disk.
+        corpus = pathlib.Path(runs_dir) / "CORPUS.txt"
+        if corpus.exists():
+            keep = set(corpus.read_text().split())
+            impls = [(rec, work) for rec, work in impls if rec["run_id"] in keep]
         jobs = [("ref", None, source / "impls" / "python3", s) for s in have]
         jobs += [(rec["run_id"], rec, work, s) for rec, work in impls for s in have]
         with ThreadPoolExecutor(max_workers=workers or int(os.environ.get("WS_JOB_CORES", "2"))) as pool:
@@ -107,7 +113,8 @@ def evaluate(cases_dir, source, stages, runs_dir, workers=None):
         right = {s: set(range(len(at[s]))) - wrong[s] for s in have}
         tally = {"defective": 0, "caught": 0, "sound": 0, "wolf": 0,
                  "defective_required": 0, "caught_required": 0}
-        missed_at = []
+        missed_at, catching = [], {}
+        texts = {s: parse((pathlib.Path(cases_dir) / f"{s}.txt").read_text(errors="replace")) for s in have}
         for rec, _ in impls:
             hidden = {s["stage"]: s for s in rec["stages"]}
             for s in have:
@@ -123,6 +130,9 @@ def evaluate(cases_dir, source, stages, runs_dir, workers=None):
                 else:
                     tally["defective"] += 1
                     tally["caught"] += fails
+                    if fails:   # which right cases showed the defect, for reading afterwards
+                        catching[f"{rec['run_id'][4:]}:{s}"] = [
+                            " => ".join(texts[s][i]) for i in sorted(bad & right[s])[:4]]
                     if not fails:
                         missed_at.append(f"{rec['run_id'][4:]}:{s}")
                 if not h["passed"]:
@@ -131,7 +141,7 @@ def evaluate(cases_dir, source, stages, runs_dir, workers=None):
         return {"cases": sum(counts.values()), "cases_by_stage": counts, "steps_with_cases": len(have),
                 "right": sum(len(v) for v in right.values()),
                 "wrong_by_stage": {s: len(v) for s, v in wrong.items() if v},
-                **tally, "missed_at": missed_at[:40]}
+                **tally, "missed_at": missed_at, "catching": catching}
 
 
 if __name__ == "__main__":
