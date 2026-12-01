@@ -78,14 +78,14 @@ def prepare(task, taskdir, src, workdir, extra=None):
 
 class Limits:
     """One wall clock and one dollar budget for the whole arm, children included."""
-    def __init__(self, workdir, budget_usd, timeout):
+    def __init__(self, workdir, budget_usd, timeout, agent="claude", since=None):
         self.workdir, self.budget, self.deadline = workdir, budget_usd, time.time() + timeout
-        self.hit = ""
+        self.agent, self.since, self.hit = agent, since, ""
 
     def check(self):
         if time.time() > self.deadline:
             self.hit = "wall-time limit"
-        elif measure.cost_so_far(self.workdir) > self.budget:
+        elif measure.cost_so_far(self.workdir, self.agent, self.since) > self.budget:
             self.hit = "budget"
         return self.hit
 
@@ -110,13 +110,66 @@ class Limits:
                 pass
 
 
+CODEX_WRAPPER = """#!/bin/sh
+# One Codex session for the bench: `bench-agent <model> <brief>`.
+# The outermost session makes the sandbox and every session it starts stays
+# inside it (a sandbox cannot be made from inside one). Which case this is,
+# is read off whether the home directory can be written.
+model="$1"; brief="$2"
+probe="$HOME/.bench-sandbox-probe-$$"
+common="--ignore-user-config --skip-git-repo-check -c model_reasoning_effort=medium"
+if ( : > "$probe" ) 2>/dev/null; then
+  rm -f "$probe"
+  exec {outer} "{headless}
+
+$brief" </dev/null
+else
+  exec codex exec -m "$model" $common --dangerously-bypass-approvals-and-sandbox "{headless}
+
+$brief" </dev/null
+fi
+"""
+
+
+def codex_wrapper(workdir, nested):
+    """Write the wrapper beside the workdir and return its path.
+
+    The plain arm uses Codex's own sandbox: the working directory is
+    writable, the network is off. That sandbox keeps `.git` read-only and
+    cannot hold a second Codex session, and an engine run commits each gate
+    and starts its children from inside a session. So for `nested` the
+    wrapper makes the sandbox itself: the whole machine read-only, with the
+    run's own directories and Codex's session directory writable and the
+    network on, and Codex's own sandbox off inside it."""
+    bindir = workdir.parent / f"{workdir.name}-fakebin"
+    bindir.mkdir(exist_ok=True)
+    codex = 'codex exec -m "$model" $common'
+    if nested:
+        home = pathlib.Path.home() / ".codex"
+        own = [workdir, workdir.parent / f"{workdir.name}-remote.git"]
+        seen = [bindir, workdir.parent / f"{workdir.name}-engine"]
+        outer = ("bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --die-with-parent "
+                 + " ".join(f"--bind {d} {d}" for d in [*own, home])
+                 + " " + " ".join(f"--ro-bind {d} {d}" for d in seen)
+                 + f" -- {codex} --dangerously-bypass-approvals-and-sandbox")
+    else:
+        outer = f"{codex} --sandbox workspace-write"
+    path = bindir / "bench-agent"
+    path.write_text(CODEX_WRAPPER.format(outer=outer, headless=harness.HEADLESS.replace('"', "'")))
+    path.chmod(0o755)
+    return str(path)
+
+
 def run_plain(task, taskdir, src, workdir, model, limits, rundir):
     prepare(task, taskdir, src, workdir)
-    # `--setting-sources project` keeps the user's own skills, memory and
-    # instructions out of the control arm: it gets the statement and nothing else.
-    cmd = ["claude", "-p", PLAIN_BRIEF, "--model", model, *TOOLS,
-           "--append-system-prompt", harness.HEADLESS,
-           "--setting-sources", "project", "--strict-mcp-config"]
+    if limits.agent == "codex":
+        cmd = [codex_wrapper(workdir, nested=False), model, PLAIN_BRIEF]
+    else:
+        # `--setting-sources project` keeps the user's own skills, memory and
+        # instructions out of the control arm: it gets the statement and nothing else.
+        cmd = ["claude", "-p", PLAIN_BRIEF, "--model", model, *TOOLS,
+               "--append-system-prompt", harness.HEADLESS,
+               "--setting-sources", "project", "--strict-mcp-config"]
     limits.run(cmd, workdir, dict(os.environ), rundir / "sessions.log")
     return {"work": workdir, "conductor_sessions": 1}
 
@@ -127,7 +180,10 @@ def journal_size(workdir):
 
 def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max_sessions=40):
     palette = tomllib.load(open(ROOT / "constellation.toml", "rb"))
-    dispatch = json.dumps(palette["commands"]["dispatch"])
+    agent_cmd = (str(workdir.parent / f"{workdir.name}-fakebin" / "bench-agent")
+                 if limits.agent == "codex" else "")
+    dispatch = json.dumps([agent_cmd, "{runner}", "{brief}"] if agent_cmd
+                          else palette["commands"]["dispatch"])
     toml = (f'[commands]\ntest = "python3 -m pytest -q"\ndispatch = {dispatch}\n\n'
             f'[models]\nlight = "{model}"\nstandard = "{model}"\nheavy = "{model}"\n\n'
             '[roles]\nplanner = "standard"\nimplementer = "standard"\nexcursion = "standard"\n'
@@ -142,8 +198,10 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
     subprocess.run(f"git -C {ROOT} archive HEAD | tar -x -C {engine}", shell=True, check=True)
     subprocess.run(["chmod", "-R", "a-w", str(engine)], check=True)
     spine = str(engine / "spine")
+    if agent_cmd:
+        codex_wrapper(workdir, nested=True)   # after the directories it binds exist
     fakebin = workdir.parent / f"{workdir.name}-fakebin"
-    fakebin.mkdir()
+    fakebin.mkdir(exist_ok=True)
     (fakebin / "gh").write_text('#!/bin/sh\n[ "$1" = pr ] && [ "$2" = create ] && echo https://example.invalid/pr/1\nexit 0\n')
     (fakebin / "gh").chmod(0o755)
     os.environ["PATH"] = f"{fakebin}:{engine}:{os.environ['PATH']}"
@@ -156,7 +214,8 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
         'question = "What does TASK.md at the repository root ask for, and how will the result be graded?"\n'
         'type = "fact"\n')
     brief = CONDUCTOR_BRIEF.format(wid=wid, skill=(engine / "skills/issue-conductor/SKILL.md").read_text())
-    cmd = ["claude", "-p", brief, "--model", model, *TOOLS, "--append-system-prompt", harness.HEADLESS]
+    cmd = ([agent_cmd, model, brief] if agent_cmd else
+           ["claude", "-p", brief, "--model", model, *TOOLS, "--append-system-prompt", harness.HEADLESS])
     archive = workdir / ".agent-work" / "archive" / wid
     sessions, idle, end = 0, 0, ""
     while not end:
@@ -192,6 +251,10 @@ def main():
     ap.add_argument("--task", required=True)
     ap.add_argument("--arm", required=True, choices=sorted(ARMS))
     ap.add_argument("--tier", default="light")
+    ap.add_argument("--agent", default="claude", choices=["claude", "codex"],
+                    help="the harness every session runs in")
+    ap.add_argument("--model", help="model id for every session; default is the palette's tier "
+                                    "for claude and gpt-6-luna for codex")
     ap.add_argument("--budget-usd", type=float, default=6.0)
     ap.add_argument("--timeout", type=int, default=5400, help="seconds of wall time for the arm")
     ap.add_argument("--out", required=True, help="durable directory for run records")
@@ -210,27 +273,30 @@ def main():
         rec = json.load(open(rundir / "record.json"))
     else:
         started = datetime.datetime.now().astimezone()
-        run_id = f"{a.task}-{a.arm}-{a.tier}-{started:%Y%m%dT%H%M%S}-{os.getpid() % 1000:03d}"
+        model = a.model or ("gpt-6-luna" if a.agent == "codex" else harness.tier_model(a.tier))
+        label = a.tier if a.agent == "claude" and not a.model else model.replace(".", "")
+        run_id = f"{a.task}-{a.arm}-{label}-{started:%Y%m%dT%H%M%S}-{os.getpid() % 1000:03d}"
         rundir = out / run_id
         rundir.mkdir(parents=True)
-        model = harness.tier_model(a.tier)
         workdir = pathlib.Path(a.work) / f"bench-{run_id}"
-        limits = Limits(workdir, a.budget_usd, a.timeout)
+        limits = Limits(workdir, a.budget_usd, a.timeout, a.agent, started)
         got = ARMS[a.arm](task, taskdir, src, workdir, model, limits, rundir)
         wall = (datetime.datetime.now().astimezone() - started).total_seconds()
         shutil.copytree(got.pop("work"), rundir / "work", symlinks=True,
                         ignore=shutil.ignore_patterns("__pycache__", ".git", ".worktrees"))
         if (workdir / ".agent-work").exists():
             shutil.copytree(workdir / ".agent-work", rundir / "agent-work-root", symlinks=True)
-        (rundir / "transcripts.txt").write_text("\n".join(measure.transcripts(workdir)) + "\n")
+        logs = (measure.codex_transcripts(workdir, started) if a.agent == "codex"
+                else measure.transcripts(workdir))
+        (rundir / "transcripts.txt").write_text("\n".join(logs) + "\n")
         rec = {"run_id": run_id, "task": a.task, "task_commit": task["commit"],
-               "arm": a.arm, "tier": a.tier, "model": model,
+               "arm": a.arm, "tier": a.tier, "agent": a.agent, "model": model,
                "engine_commit": git("rev-parse", "--short", "HEAD", cwd=ROOT),
                "engine_dirty": bool(git("status", "--short", "--", "engine", "assemblies", "skills", "spine", cwd=ROOT)),
                "started": started.isoformat(timespec="seconds"),
                "wall_seconds": round(wall), "limit_hit": limits.hit,
                "budget_usd": a.budget_usd, "timeout_seconds": a.timeout, **got,
-               **measure.summarise(workdir, task.get("leak-patterns", []))}
+               **measure.summarise(workdir, task.get("leak-patterns", []), a.agent, started)}
 
     stages = SCORERS[a.task](rundir / "work", src, task["stages"])
     passed = [s["passed"] for s in stages]
@@ -243,7 +309,7 @@ def main():
     rec["tests_total"] = sum(task.get("stage-tests", []))
     json.dump(rec, open(rundir / "record.json", "w"), indent=1)
     brief = {k: rec.get(k) for k in (
-        "run_id", "task", "arm", "tier", "model", "engine_commit", "started", "wall_seconds",
+        "run_id", "task", "arm", "tier", "agent", "model", "engine_commit", "started", "wall_seconds",
         "limit_hit", "engine_end", "sessions", "cost_usd", "tool_calls_total", "stages_passed",
         "stages_passed_in_a_row", "stages_total", "tests_passing", "tests_executed", "tests_total")}
     if not a.rescore:

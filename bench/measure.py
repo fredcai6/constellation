@@ -7,7 +7,9 @@ them leave a transcript under ~/.claude/projects/ keyed by working directory.
 import collections, glob, json, os, pathlib, re
 
 # dollars per million tokens; cache writes are the one-hour kind Claude Code makes
-PRICES = {"claude-haiku-4-5": {"in": 1.0, "out": 5.0, "cache_write": 2.0, "cache_read": 0.10}}
+PRICES = {"claude-haiku-4-5": {"in": 1.0, "out": 5.0, "cache_write": 2.0, "cache_read": 0.10},
+          # list API prices; on a subscription the dollars are an equivalent, not a bill
+          "gpt-6-luna": {"in": 0.10, "out": 0.50, "cache_write": 0.125, "cache_read": 0.01}}
 ROLES = ("issue-conductor", "gate-conductor", "spec-writer", "interrogator", "implementer",
          "reviewer", "planner", "critic", "excursion", "explorer")
 
@@ -75,12 +77,70 @@ def session(path, leak_patterns=()):
             "tool_calls": dict(tools), "tool_calls_total": sum(tools.values()), "leaks": leaks}
 
 
-def cost_so_far(workdir):
-    return sum(s["cost_usd"] or 0 for s in map(session, transcripts(workdir)))
+def codex_transcripts(workdir, since):
+    """Codex session logs whose working directory is `workdir` or under it.
+    They are filed by date, not by directory, so every log since the run
+    began is opened far enough to read where it ran."""
+    root, out, day = pathlib.Path.home() / ".codex" / "sessions", [], since.date()
+    import datetime
+    while day <= datetime.date.today() + datetime.timedelta(days=1):
+        for p in sorted(glob.glob(f"{root}/{day:%Y/%m/%d}/*.jsonl")):
+            try:
+                meta = json.loads(open(p, errors="replace").readline()).get("payload", {})
+            except ValueError:
+                continue
+            if str(meta.get("cwd", "")).startswith(str(workdir)):
+                out.append(p)
+        day += datetime.timedelta(days=1)
+    return out
 
 
-def summarise(workdir, leak_patterns):
-    sessions = [session(p, leak_patterns) for p in transcripts(workdir)]
+def codex_session(path, leak_patterns=()):
+    tools, leaks, first, model, total, messages = collections.Counter(), [], None, None, {}, 0
+    for line in open(path, errors="replace"):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        p = ev.get("payload") or {}
+        if ev.get("type") == "turn_context":
+            model = p.get("model") or model
+        if p.get("type") == "token_count" and (p.get("info") or {}).get("total_token_usage"):
+            total = p["info"]["total_token_usage"]
+        if p.get("type") == "message" and p.get("role") == "user":
+            text = " ".join(c.get("text", "") for c in p.get("content") or [] if isinstance(c, dict))
+            if first is None and "<environment_context>" not in text:
+                first = text
+        if p.get("type") == "message" and p.get("role") == "assistant":
+            messages += 1
+        if p.get("type") in ("custom_tool_call", "function_call", "local_shell_call"):
+            cmd = str(p.get("input") or p.get("arguments") or p.get("action") or "")
+            tools["Bash:" + bash_kind(cmd)] += 1
+            hit = [x for x in leak_patterns if x in cmd]
+            if hit:
+                leaks.append({"patterns": hit, "command": cmd[:300]})
+    cached = total.get("cached_input_tokens", 0)
+    tot = {"input": total.get("input_tokens", 0) - cached, "output": total.get("output_tokens", 0),
+           "cache_write": total.get("cache_write_input_tokens", 0), "cache_read": cached}
+    head = (first or "")[:1500]
+    found = [(head.find(r), r) for r in ROLES if r in head]
+    return {"file": os.path.basename(path), "role": min(found)[1] if found else "unnamed",
+            "model": model, "messages": messages, "tokens": tot, "cost_usd": price(model, tot),
+            "tool_calls": dict(tools), "tool_calls_total": sum(tools.values()), "leaks": leaks}
+
+
+def sessions_of(workdir, agent, since, leak_patterns=()):
+    if agent == "codex":
+        return [codex_session(p, leak_patterns) for p in codex_transcripts(workdir, since)]
+    return [session(p, leak_patterns) for p in transcripts(workdir)]
+
+
+def cost_so_far(workdir, agent="claude", since=None):
+    return sum(s["cost_usd"] or 0 for s in sessions_of(workdir, agent, since))
+
+
+def summarise(workdir, leak_patterns, agent="claude", since=None):
+    sessions = sessions_of(workdir, agent, since, leak_patterns)
     tokens, tools, by_role = collections.Counter(), collections.Counter(), {}
     for s in sessions:
         tokens.update(s["tokens"]); tools.update(s["tool_calls"])
