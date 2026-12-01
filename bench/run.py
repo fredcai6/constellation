@@ -164,9 +164,15 @@ def codex_wrapper(workdir, nested):
                  + f" -- {codex} --dangerously-bypass-approvals-and-sandbox")
     else:
         outer = f"{codex} --sandbox workspace-write"
+    # Written once: sessions started in parallel all call this, and rewriting a
+    # script another thread is executing fails that launch ("text file busy").
     path = bindir / "bench-agent"
-    path.write_text(CODEX_WRAPPER.format(outer=outer, headless=harness.HEADLESS.replace('"', "'")))
-    path.chmod(0o755)
+    text = CODEX_WRAPPER.format(outer=outer, headless=harness.HEADLESS.replace('"', "'"))
+    if not path.exists() or path.read_text() != text:
+        tmp = bindir / f"bench-agent.{os.getpid()}.{time.monotonic_ns()}"
+        tmp.write_text(text)
+        tmp.chmod(0o755)
+        os.replace(tmp, path)
     return str(path)
 
 
