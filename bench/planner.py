@@ -69,6 +69,24 @@ Read TASK.md, the units named above in units/{stage}.txt, and the cases file as 
 
 Your turn ends when every unit named above appears in cases/{stage}.txt."""
 
+EDGES = """You are the planner for one step of this task: {stage}. An earlier session wrote cases/{stage}.txt from the numbered units in units/{stage}.txt; each case ends with the number of the unit it came from. Your one job now is to add the edge cases that list does not yet have. You write no code and no tests, and you change no line that is already there.
+
+Read TASK.md, units/{stage}.txt and cases/{stage}.txt. Go through the units that have cases, in order. For each behaviour such a unit states, ask each of these in turn, and where the answer is a case the file lacks, add it after that unit's existing cases, ending with ` ; ` and the unit's number:
+
+1. Nothing given: the form or function with no arguments, or an empty line.
+2. nil, false and true where a value is expected.
+3. An empty list (and an empty string, vector or hash-map once this step has them).
+4. Nested: the same thing inside another form, or with a form as its argument.
+5. More: several arguments, a long list, a deep nesting.
+6. The wrong kind of value, or a name that is not defined: the error, as a pattern.
+7. Twice in a row: something defined or changed on one line and used on the next.
+
+An edge that does not apply to a behaviour is skipped without a line. Use what the units say the result is; where they do not say, leave the edge out and do not guess.
+
+""" + FORMAT + """
+
+Your turn ends when you have been through every unit that has cases. Reply with the number of cases you added."""
+
 STEP_HEAD = re.compile(r"^### Step ([0-9A]):", re.M)
 
 
@@ -115,7 +133,7 @@ def units(first_line, text):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--variant", required=True, choices=["whole", "per-step", "units"])
+    ap.add_argument("--variant", required=True, choices=["whole", "per-step", "units", "units-edges"])
     ap.add_argument("--agent", default="codex", choices=["claude", "codex"])
     ap.add_argument("--model", default="gpt-6-luna")
     ap.add_argument("--budget-usd", type=float, default=2.0)
@@ -170,10 +188,11 @@ def main():
             shutil.rmtree(workdir / "guide")
             (workdir / "guide.md").unlink()
         brief = PER_STEP if a.variant == "per-step" else UNITS
+        with_units = a.variant in ("units", "units-edges")
         workers = int(os.environ.get("WS_JOB_CORES", "3"))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             list(pool.map(lambda s: session(brief.format(stage=s), f"session-{s}.log"), stages))
-        if a.variant == "units":
+        if with_units:
             def missing(s):
                 p = workdir / "cases" / f"{s}.txt"
                 seen = set(re.findall(r"\bU(\d\d)\b", p.read_text())) if p.exists() else set()
@@ -183,7 +202,13 @@ def main():
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 list(pool.map(lambda s: session(UNITS_AGAIN.format(stage=s, missing=", ".join(unanswered[s])),
                                                 f"session-again-{s}.log"), again))
-            unanswered = {"first_pass": {s: len(v) for s, v in unanswered.items()},
+            before = {s: len(cases_mal.parse((workdir / "cases" / f"{s}.txt").read_text()))
+                      if (workdir / "cases" / f"{s}.txt").exists() else 0 for s in stages}
+            if a.variant == "units-edges":
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    list(pool.map(lambda s: session(EDGES.format(stage=s), f"session-edges-{s}.log"), stages))
+            unanswered = {"cases_before_edges": before,
+                          "first_pass": {s: len(v) for s, v in unanswered.items()},
                           "after_second": {s: len(missing(s)) for s in stages},
                           "units": {s: len(cut[s]) for s in stages}}
 
