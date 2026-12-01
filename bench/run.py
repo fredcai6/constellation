@@ -18,7 +18,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 from evals import harness
-from bench import measure, score_mal
+from bench import cover_mal, measure, score_mal, trace as tracemod
 
 SCORERS = {"mal": score_mal.score}
 TOOLS = ["--allowedTools", "Bash", "Read", "Write", "Edit"]
@@ -323,6 +323,9 @@ def main():
     rec["tests_total"] = sum(task.get("stage-tests", []))
     rec["with_deferred_passing"] = sum(s.get("with_deferred_passing", 0) for s in stages)
     rec["with_deferred_total"] = sum(task.get("stage-tests-with-deferred", []))
+    rec["trace"] = tracemod.trace(rundir / "work")
+    if a.task == "mal" and rec["arm"] == "engine":
+        rec["cover"] = cover_mal.cover(rundir, src, task["stages"])
     json.dump(rec, open(rundir / "record.json", "w"), indent=1)
     brief = {k: rec.get(k) for k in (
         "run_id", "task", "arm", "tier", "agent", "model", "engine_commit", "started", "wall_seconds",
