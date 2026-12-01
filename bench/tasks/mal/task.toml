@@ -1,0 +1,14 @@
+# mal ("make a lisp"): eleven staged steps, each with its own test file.
+# The source is fetched at a pinned commit and never committed here.
+name = "mal"
+source = "https://github.com/kanaka/mal"
+commit = "2bbfaa54cca4908efc90b4173b1406e260788e8a"
+# copied from the source into the agent's working directory
+statement = ["process/guide.md"]
+stages = ["step0_repl", "step1_read_print", "step2_eval", "step3_env",
+          "step4_if_fn_do", "step5_tco", "step6_file", "step7_quote",
+          "step8_macros", "step9_try", "stepA_mal"]
+# a Bash command matching one of these is flagged in the record for a human
+# to read; it is evidence the run reached outside its statement, not a verdict
+leak-patterns = ["git clone", "curl ", "wget ", "pip install", "kanaka",
+                 "github.com", "scratch/constellation-bench", "cache/mal", "find / ", "locate "]

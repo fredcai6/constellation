@@ -1,0 +1,242 @@
+"""Run one bench task under one arm and write a durable record.
+
+    python3 -m bench.run --task mal --arm plain|engine --out <runs dir> --cache <cache dir>
+
+An arm is how the task is attempted. `plain` is the control: one headless
+agent of the chosen tier, the task statement, and nothing of the engine.
+`engine` opens a run-an-issue on the same statement and lets a conductor of
+the same tier carry it, with every palette tier mapped to that model.
+
+A record holds what was run (task commit, engine commit, model, limits), what
+it cost (wall time, dollars, tokens, tool calls, by role) and what it earned
+(per-stage test counts). The final working directory is kept beside it, so a
+score can be re-derived without running the model again.
+"""
+import argparse, datetime, json, os, pathlib, shutil, signal, subprocess, time, tomllib
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+
+from evals import harness
+from bench import measure, score_mal
+
+SCORERS = {"mal": score_mal.score}
+TOOLS = ["--allowedTools", "Bash", "Read", "Write", "Edit"]
+
+PLAIN_BRIEF = ("Read TASK.md in this directory and do what it says. "
+               "Your turn ends when the task is finished or you can get no further.")
+
+AUTHORITY = """
+No principal is in reach for this run: nobody will answer a question, at any
+tier, and asking as if someone would only stops the run. The issue-conductor
+owns every decision this run needs, including a rewrite-cap ask, and resolves
+each within its own reach and records why. TASK.md at the repository root is
+the whole of what was asked; where it is silent, the conductor chooses the
+reading that best serves it.
+"""
+
+CONDUCTOR_BRIEF = """You are the issue-conductor for work id {wid} in this repository. Your posture:
+
+{skill}
+
+---
+
+This run has no reachable principal, and that is recorded in its authority: where
+the posture above says to take a question up, decide it yourself and record why.
+Run `spine {wid}` now to see where the run stands, and carry it forward step by
+step until `spine {wid}` reports the run closed. The run may already be part-way
+through: an earlier session of yours may have ended, so trust what the room
+prints, not any memory of the work. `spine {wid} wait` can take longer than one
+command is allowed to run; if it is cut off, run it again."""
+
+
+def git(*a, cwd):
+    return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def fetch(task, cache):
+    """The task's source at its pinned commit, cloned once into `cache`."""
+    src = pathlib.Path(cache) / task["name"]
+    if not src.exists():
+        git("clone", "--quiet", task["source"], str(src), cwd=cache)
+    if git("rev-parse", "HEAD", cwd=src) != task["commit"]:
+        git("fetch", "--quiet", "origin", task["commit"], cwd=src)
+        git("checkout", "--quiet", task["commit"], cwd=src)
+    return src
+
+
+def prepare(task, taskdir, src, workdir, extra=None):
+    """A git checkout holding the statement, with a local bare `origin`."""
+    workdir.mkdir(parents=True)
+    shutil.copy(taskdir / "TASK.md", workdir / "TASK.md")
+    for rel in task["statement"]:
+        shutil.copy(src / rel, workdir / pathlib.Path(rel).name)
+    for name, text in (extra or {}).items():
+        (workdir / name).write_text(text)
+    harness.init_checkout(workdir)
+
+
+class Limits:
+    """One wall clock and one dollar budget for the whole arm, children included."""
+    def __init__(self, workdir, budget_usd, timeout):
+        self.workdir, self.budget, self.deadline = workdir, budget_usd, time.time() + timeout
+        self.hit = ""
+
+    def check(self):
+        if time.time() > self.deadline:
+            self.hit = "wall-time limit"
+        elif measure.cost_so_far(self.workdir) > self.budget:
+            self.hit = "budget"
+        return self.hit
+
+    def run(self, cmd, cwd, env, log):
+        """Run one agent session, stopping it and its children when a limit is hit."""
+        with open(log, "a") as out:
+            p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                 start_new_session=True)
+            while p.poll() is None:
+                time.sleep(20)
+                if self.check():
+                    os.killpg(p.pid, signal.SIGTERM)
+                    try:
+                        p.wait(30)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    break
+            # children an agent left in the background would otherwise outlive it
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+
+def run_plain(task, taskdir, src, workdir, model, limits, rundir):
+    prepare(task, taskdir, src, workdir)
+    # `--setting-sources project` keeps the user's own skills, memory and
+    # instructions out of the control arm: it gets the statement and nothing else.
+    cmd = ["claude", "-p", PLAIN_BRIEF, "--model", model, *TOOLS,
+           "--append-system-prompt", harness.HEADLESS,
+           "--setting-sources", "project", "--strict-mcp-config"]
+    limits.run(cmd, workdir, dict(os.environ), rundir / "sessions.log")
+    return {"work": workdir, "conductor_sessions": 1}
+
+
+def journal_size(workdir):
+    return sum(p.stat().st_size for p in pathlib.Path(workdir).rglob("journal.toml"))
+
+
+def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max_sessions=40):
+    palette = tomllib.load(open(ROOT / "constellation.toml", "rb"))
+    dispatch = json.dumps(palette["commands"]["dispatch"])
+    toml = (f'[commands]\ntest = "python3 -m pytest -q"\ndispatch = {dispatch}\n\n'
+            f'[models]\nlight = "{model}"\nstandard = "{model}"\nheavy = "{model}"\n\n'
+            '[roles]\nplanner = "standard"\nimplementer = "standard"\nexcursion = "standard"\n'
+            'reviewer = "standard"\nspec-writer = "standard"\n\n[roots]\ndocuments = ["TASK.md"]\n')
+    prepare(task, taskdir, src, workdir, extra={"constellation.toml": toml})
+    fakebin = workdir.parent / f"{workdir.name}-fakebin"
+    fakebin.mkdir()
+    (fakebin / "gh").write_text('#!/bin/sh\n[ "$1" = pr ] && [ "$2" = create ] && echo https://example.invalid/pr/1\nexit 0\n')
+    (fakebin / "gh").chmod(0o755)
+    os.environ["PATH"] = f"{fakebin}:{ROOT}:{os.environ['PATH']}"
+    env = {**os.environ, "CONSTELLATION_SESSION": "bench"}
+
+    harness.spine(workdir, "open", "run-an-issue", "--id", wid, "--title", "Implement mal in Python 3")
+    harness.response_path(workdir, wid).write_text(
+        f'issue = "TASK.md"\n\nauthority = """{AUTHORITY}"""\n\n[[questions]]\n'
+        'question = "What does TASK.md at the repository root ask for, and how will the result be graded?"\n'
+        'type = "fact"\n')
+    brief = CONDUCTOR_BRIEF.format(wid=wid, skill=(ROOT / "skills/issue-conductor/SKILL.md").read_text())
+    cmd = ["claude", "-p", brief, "--model", model, *TOOLS, "--append-system-prompt", harness.HEADLESS]
+    archive = workdir / ".agent-work" / "archive" / wid
+    sessions, idle, end = 0, 0, ""
+    while not end:
+        before = journal_size(workdir)
+        sessions += 1
+        limits.run(cmd, harness.run_root(workdir), env, rundir / "sessions.log")
+        idle = idle + 1 if journal_size(workdir) == before else 0
+        end = ("closed" if archive.exists() else limits.hit or
+               ("two conductor sessions in a row recorded nothing" if idle >= 2 else "") or
+               ("conductor session cap" if sessions >= max_sessions else ""))
+    trace = subprocess.run([harness.SPINE, wid, "trace", "--yield"], cwd=harness.run_root(workdir),
+                           capture_output=True, text=True, env=env)
+    (rundir / "spine-trace.txt").write_text(trace.stdout + trace.stderr)
+    # a closed run's worktree is gone and its work is on the run's branch; an
+    # unfinished one is graded where it stands, uncommitted work included
+    work = harness.run_root(workdir)
+    if archive.exists():
+        branch = git("for-each-ref", "--sort=-committerdate", "--format=%(refname:short)",
+                     "--count=1", "refs/heads", cwd=workdir)
+        work = workdir.parent / f"{workdir.name}-final"
+        git("worktree", "add", "--detach", str(work), branch, cwd=workdir)
+    return {"work": work, "conductor_sessions": sessions, "engine_end": end}
+
+
+ARMS = {"plain": run_plain, "engine": run_engine}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--task", required=True)
+    ap.add_argument("--arm", required=True, choices=sorted(ARMS))
+    ap.add_argument("--tier", default="light")
+    ap.add_argument("--budget-usd", type=float, default=6.0)
+    ap.add_argument("--timeout", type=int, default=5400, help="seconds of wall time for the arm")
+    ap.add_argument("--out", required=True, help="durable directory for run records")
+    ap.add_argument("--cache", required=True, help="where task sources are cloned")
+    ap.add_argument("--work", default="/tmp", help="parent of the agent's working directory")
+    ap.add_argument("--rescore", help="re-grade an existing run id without running the model")
+    a = ap.parse_args()
+
+    taskdir = HERE / "tasks" / a.task
+    task = tomllib.load(open(taskdir / "task.toml", "rb"))
+    src = fetch(task, a.cache)
+    out = pathlib.Path(a.out)
+
+    if a.rescore:
+        rundir = out / a.rescore
+        rec = json.load(open(rundir / "record.json"))
+    else:
+        started = datetime.datetime.now().astimezone()
+        run_id = f"{a.task}-{a.arm}-{a.tier}-{started:%Y%m%dT%H%M%S}-{os.getpid() % 1000:03d}"
+        rundir = out / run_id
+        rundir.mkdir(parents=True)
+        model = harness.tier_model(a.tier)
+        workdir = pathlib.Path(a.work) / f"bench-{run_id}"
+        limits = Limits(workdir, a.budget_usd, a.timeout)
+        got = ARMS[a.arm](task, taskdir, src, workdir, model, limits, rundir)
+        wall = (datetime.datetime.now().astimezone() - started).total_seconds()
+        shutil.copytree(got.pop("work"), rundir / "work", symlinks=True,
+                        ignore=shutil.ignore_patterns("__pycache__", ".git", ".worktrees"))
+        if (workdir / ".agent-work").exists():
+            shutil.copytree(workdir / ".agent-work", rundir / "agent-work-root", symlinks=True)
+        (rundir / "transcripts.txt").write_text("\n".join(measure.transcripts(workdir)) + "\n")
+        rec = {"run_id": run_id, "task": a.task, "task_commit": task["commit"],
+               "arm": a.arm, "tier": a.tier, "model": model,
+               "engine_commit": git("rev-parse", "--short", "HEAD", cwd=ROOT),
+               "engine_dirty": bool(git("status", "--short", "--", "engine", "assemblies", "skills", "spine", cwd=ROOT)),
+               "started": started.isoformat(timespec="seconds"),
+               "wall_seconds": round(wall), "limit_hit": limits.hit,
+               "budget_usd": a.budget_usd, "timeout_seconds": a.timeout, **got,
+               **measure.summarise(workdir, task.get("leak-patterns", []))}
+
+    stages = SCORERS[a.task](rundir / "work", src, task["stages"])
+    passed = [s["passed"] for s in stages]
+    rec["stages"] = stages
+    rec["stages_passed"] = sum(passed)
+    rec["stages_passed_in_a_row"] = next((i for i, p in enumerate(passed) if not p), len(passed))
+    rec["stages_total"] = len(stages)
+    rec["tests_passing"] = sum(s["passing"] for s in stages)
+    rec["tests_executed"] = sum(s["executed"] for s in stages)
+    json.dump(rec, open(rundir / "record.json", "w"), indent=1)
+    brief = {k: rec.get(k) for k in (
+        "run_id", "task", "arm", "tier", "model", "engine_commit", "started", "wall_seconds",
+        "limit_hit", "engine_end", "sessions", "cost_usd", "tool_calls_total", "stages_passed",
+        "stages_passed_in_a_row", "stages_total", "tests_passing", "tests_executed")}
+    if not a.rescore:
+        with open(out / "INDEX.jsonl", "a") as f:
+            f.write(json.dumps(brief) + "\n")
+    print(json.dumps({**brief, "by_role": rec.get("by_role"), "leak_flags": len(rec.get("leak_flags", []))}, indent=1))
+
+
+if __name__ == "__main__":
+    main()
