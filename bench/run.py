@@ -178,7 +178,7 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
                      "--count=1", "refs/heads", cwd=workdir)
         work = workdir.parent / f"{workdir.name}-final"
         git("worktree", "add", "--detach", str(work), branch, cwd=workdir)
-    changed = subprocess.run(f"git -C {ROOT} archive HEAD | tar -d -C {engine} 2>&1 | head -20",
+    changed = subprocess.run(f"git -C {ROOT} archive HEAD | tar -d -C {engine} 2>&1 | grep -v -E '(Mode|Uid|Gid|Mod time) differs' | head -20",
                              shell=True, capture_output=True, text=True).stdout.strip()
     return {"work": work, "conductor_sessions": sessions, "engine_end": end,
             "engine_copy_changed": changed}
@@ -240,11 +240,12 @@ def main():
     rec["stages_total"] = len(stages)
     rec["tests_passing"] = sum(s["passing"] for s in stages)
     rec["tests_executed"] = sum(s["executed"] for s in stages)
+    rec["tests_total"] = sum(task.get("stage-tests", []))
     json.dump(rec, open(rundir / "record.json", "w"), indent=1)
     brief = {k: rec.get(k) for k in (
         "run_id", "task", "arm", "tier", "model", "engine_commit", "started", "wall_seconds",
         "limit_hit", "engine_end", "sessions", "cost_usd", "tool_calls_total", "stages_passed",
-        "stages_passed_in_a_row", "stages_total", "tests_passing", "tests_executed")}
+        "stages_passed_in_a_row", "stages_total", "tests_passing", "tests_executed", "tests_total")}
     if not a.rescore:
         with open(out / "INDEX.jsonl", "a") as f:
             f.write(json.dumps(brief) + "\n")
