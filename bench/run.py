@@ -551,6 +551,11 @@ def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
     prepare(task, taskdir, src, workdir)
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     strong = os.environ.get("BENCH_ADJUDICATOR", "")
+    # One role at a time can be given another model, to ask whether what goes
+    # wrong in it is a lack of ability or a fault in what it was told: if a
+    # stronger model fails the same way, the instructions are the suspect.
+    as_planner = os.environ.get("BENCH_PLANNER_MODEL") or None
+    as_coder = os.environ.get("BENCH_CODER_MODEL") or None
     workers = int(os.environ.get("WS_JOB_CORES", "3"))
 
     def session(brief, log, use=None):
@@ -570,7 +575,8 @@ def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
         (workdir / "guide.md").unlink()
         unanswered = {}
     else:
-        unanswered = pb.write_cases(workdir, session, stages, "units-deps", workers)
+        unanswered = pb.write_cases(workdir, lambda b, l: session(b, l, use=as_planner), stages,
+                                    "units-deps", workers)
     phases["plan_seconds"] = round(time.time() - t); t = time.time()
     cases = {s: generate_tests(workdir, taskdir, s) for s in stages}
     notes = workdir / "NOTES.md"
@@ -591,7 +597,7 @@ def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
         earlier = ", ".join(f"tests.test_{e}" for e in stages[:i]) or "none yet"
         first = ", and the executable ./run TASK.md specifies" if i == 0 else ""
         before = len(notes.read_text(errors="replace").splitlines()) if notes.exists() else 0
-        session(TDD_CODER.format(stage=s, earlier=earlier, first=first), f"session-code-{s}.log")
+        session(TDD_CODER.format(stage=s, earlier=earlier, first=first), f"session-code-{s}.log", use=as_coder)
         got, wrong, ok = check(s)
         v = verify[s] = {"first": {k: got[k] for k in ("ran", "failed", "ok")}, "smoke_first": wrong}
 
@@ -599,7 +605,8 @@ def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
             return "\n\n".join(x for x in (SMOKE_FAILED.format(stage=s, what=wrong) if wrong else "",
                                            got["tail"] if not got["ok"] else "") if x)
         if not ok and not limits.hit:
-            session(TDD_REWORK.format(stage=s, earlier=earlier, failures=problems()), f"session-rework-{s}.log")
+            session(TDD_REWORK.format(stage=s, earlier=earlier, failures=problems()), f"session-rework-{s}.log",
+                    use=as_coder)
             got, wrong, ok = check(s)
             v["after_rework"] = {k: got[k] for k in ("ran", "failed", "ok")}
         disputed = said(s, before)
@@ -616,13 +623,14 @@ def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
             got, wrong, ok = check(s)
             if not ok and not limits.hit:
                 session(TDD_REWORK.format(stage=s, earlier=earlier, failures=problems()),
-                        f"session-rework2-{s}.log")
+                        f"session-rework2-{s}.log", use=as_coder)
                 got, wrong, ok = check(s)
             v["after_adjudication"] = {k: got[k] for k in ("ran", "failed", "ok")}
         v["smoke_last"] = wrong
     phases["code_seconds"] = round(time.time() - t)
     regress = {s: own_tests(workdir, s) for s in stages if cases[s]}
     return {"work": workdir, "cases": cases, "cases_from": given, "adjudicator": strong,
+            "planner_model": as_planner or model, "implementer_model": as_coder or model,
             "unanswered_units": unanswered, "own_tests": verify, **phases,
             "own_tests_at_end": {s: {k: v[k] for k in ("ran", "failed", "ok")} for s, v in regress.items()}}
 
