@@ -61,6 +61,16 @@ For a unit that states behaviour: use the guide's own example where the unit has
 
 Your turn ends when cases/{stage}.txt answers every unit."""
 
+# The same job from a different seat. Each is added to the units brief, so the
+# procedure (answer every unit) is unchanged and only what the planner looks
+# for in a unit differs. Opinions from different seats are then merged.
+VIEWS = {
+    "spec": "",
+    "mistakes": """Read each unit as someone who will use this step and get things wrong. Beside the case that shows the unit working, write the cases a careless or curious person would type against it: the empty form, nil where a value belongs, an empty list, too few or too many arguments, a name never defined, the same thing nested inside itself. Write a case only where the units tell you what must come back; where they do not, leave it out.""",
+    "printing": """Read each unit for what the person sees. For every kind of value this step can produce (numbers, nil, true and false, symbols, strings with spaces, quotes, backslashes and newlines in them, empty and nested lists, functions, and whatever else this step adds), write cases that pin down exactly how it is printed back, and how printing with and without quoting differ where the step has both. Write a case only where the units tell you the printed form.""",
+    "downstream": """Read each unit asking what the steps after this one will lean on. The other steps' units are in units/ beside this one: look through the later ones for anything they use that this step introduces (a function, a kind of value, a way something is printed, a definition made when the interpreter starts), and make sure each such thing has cases here, including under headings that say it may be put off.""",
+}
+
 UNITS_AGAIN = """You are the planner for one step of this task: {stage}. An earlier session wrote cases/{stage}.txt from the numbered units in units/{stage}.txt, and left these units unanswered: {missing}.
 
 Read TASK.md, the units named above in units/{stage}.txt, and the cases file as it stands. For each missing unit add, at the place in the file its behaviour belongs, either cases ending with ` ; <unit number>` or one line `# <unit number> none: <why>`. Change nothing else.
@@ -175,7 +185,7 @@ def stood_on(secs, stages):
     return out, off
 
 
-def write_cases(workdir, session, stages, variant, workers=3):
+def write_cases(workdir, session, stages, variant, workers=3, view="spec"):
     """Carry out one planner procedure in `workdir` (which holds guide.md), through
     `session(brief, log)`; leaves cases/<step>.txt and, for the unit procedures,
     units/<step>.txt. Returns what the unit bookkeeping found."""
@@ -219,6 +229,9 @@ def write_cases(workdir, session, stages, variant, workers=3):
                 "heading goes on to say `BUT REQUIRED HERE`, a later step is built on that behaviour, so it "
                 "counts in this step and its unit gets cases, never `none`. A unit that only says `may be put "
                 "off` still gets cases where you can write them.")
+        if VIEWS.get(view):
+            brief = brief.replace("Every unit number must appear in the file",
+                                  VIEWS[view] + "\n\nEvery unit number must appear in the file", 1)
         with_units = variant in ("units", "units-edges", "units-deps")
         with ThreadPoolExecutor(max_workers=workers) as pool:
             list(pool.map(lambda s: session(brief.format(stage=s), f"session-{s}.log"), stages))
@@ -250,6 +263,7 @@ def main():
     ap.add_argument("--variant", required=True, choices=["whole", "per-step", "units", "units-edges", "units-deps"])
     ap.add_argument("--agent", default="codex", choices=["claude", "codex"])
     ap.add_argument("--model", default="gpt-6-luna")
+    ap.add_argument("--view", default="spec", choices=sorted(VIEWS), help="the seat the planner reads each unit from")
     ap.add_argument("--budget-usd", type=float, default=2.0)
     ap.add_argument("--timeout", type=int, default=3600)
     ap.add_argument("--out", required=True)
@@ -263,7 +277,8 @@ def main():
     src = benchrun.fetch(task, a.cache)
     stages = task["stages"]
     started = datetime.datetime.now().astimezone()
-    run_id = f"planner-{a.variant}-{a.model.replace('.', '')}-{started:%Y%m%dT%H%M%S}-{os.getpid() % 1000:03d}"
+    run_id = (f"planner-{a.variant}{'' if a.view == 'spec' else '-' + a.view}-{a.model.replace('.', '')}"
+              f"-{started:%Y%m%dT%H%M%S}-{os.getpid() % 1000:03d}")
     rundir = pathlib.Path(a.out) / run_id
     rundir.mkdir(parents=True)
     workdir = pathlib.Path(a.work) / f"bench-{run_id}"
@@ -279,13 +294,13 @@ def main():
                 benchrun.harness.HEADLESS, "--setting-sources", "project", "--strict-mcp-config"])
         limits.run(cmd, workdir, env, rundir / log)
 
-    unanswered = write_cases(workdir, session, stages, a.variant, int(os.environ.get("WS_JOB_CORES", "3")))
+    unanswered = write_cases(workdir, session, stages, a.variant, int(os.environ.get("WS_JOB_CORES", "3")), a.view)
 
     wall = (datetime.datetime.now().astimezone() - started).total_seconds()
     shutil.copytree(workdir / "cases", rundir / "work" / "cases")
     if (workdir / "units").exists():
         shutil.copytree(workdir / "units", rundir / "work" / "units")
-    rec = {"run_id": run_id, "variant": a.variant, "agent": a.agent, "model": a.model,
+    rec = {"run_id": run_id, "variant": a.variant, "view": a.view, "agent": a.agent, "model": a.model,
            "started": started.isoformat(timespec="seconds"), "wall_seconds": round(wall),
            "limit_hit": limits.hit, "unanswered_units": unanswered,
            **{k: v for k, v in measure.summarise(workdir, [], a.agent, started).items()
