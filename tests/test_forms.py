@@ -82,7 +82,7 @@ def test_load_consolidate():
 
 def test_load_implement():
     form = forms.load(IMPLEMENT)
-    assert _ids(form) == ["change", "deviations", "proof", "gate-proof"]
+    assert _ids(form) == ["change", "deviations", "proof", "gate-proof", "suite"]
     assert _kinds(form)["proof"] == "check"
     assert _kinds(form)["change"] == "evidence"
 

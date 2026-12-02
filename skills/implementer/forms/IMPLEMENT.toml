@@ -26,8 +26,9 @@ Make the change the gate spec in your orders describes.
   not work on those.
 - Do not commit. Your deliverable is the working tree as you leave it. The
   engine makes this gate's commit when the gate is accepted.
-- The engine runs the gate's proof when you submit, so run it yourself
-  first. Your orders print the exact command beside `proof`.
+- The engine runs the gate's proof when you submit, then the project's
+  whole test suite, so run both yourself first. Your orders print the exact
+  command beside `proof`; the suite is `palette:test`.
 
 The proof is the floor of the work, not its scope. Where the spec says more
 than the proof checks, build what the spec says.
@@ -70,3 +71,11 @@ note = """
 The gate spec's `gate-proof`, where it has one: what must be true as this
 gate lands, run beside `proof` the same way. Never part of the response
 template."""
+
+[[field]]
+id = "suite"
+kind = "check"
+note = """
+The project's whole test suite (the palette's `test`), run by the engine after
+`proof` passes, so a change that breaks a test elsewhere is refused at submit.
+Run it yourself before you submit. Never part of the response template."""

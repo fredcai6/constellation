@@ -198,8 +198,9 @@ def _check_artifact(wid, form, fields):
             raise SystemExit(render.refusal(
                 fid, f"{value!r} is not a readable path -- an artifact field's "
                 "value is a file's location, not its content",
-                escape=f"write the content to a file under {root} and set "
-                       f"{fid} to that file's path, relative to that directory"))
+                escape=f"the path is read from the run's root, {root}: write the "
+                       f"content to a file there and give its path from that root, "
+                       f"for example {fid} = \".agent-work/{wid}/{fid.upper()}.md\""))
 
 
 # [per-step-name]
@@ -1823,7 +1824,20 @@ def _board_state(path):
     read a board itself."""
     if not path:
         return None
-    found, col = boards.rows(path), boards.column(path)
+    # [broken-board-still-renders]
+    # Rationale: an agent that edits its board by hand can leave it invalid
+    #   (a repeated key), and the room is how it finds out where it stands.
+    #   Unguarded, `spine <id>` and `wait` died on a traceback until the file
+    #   was fixed blind (wsm-one-queue run, 2026-12-02); submit already
+    #   refuses the same file with a message.
+    try:
+        found, col = boards.rows(path), boards.column(path)
+    except tomllib.TOMLDecodeError as e:
+        return {"path": path, "prose": {"broken": (
+                    f"The board is not valid TOML ({e}). Fix the file at {path}; "
+                    "nothing on it has been read until it parses.")},
+                "summary": {"total": 0, "by_status": {}, "by_type": {}},
+                "tree": [], "askable": [], "held": [], "clusters": []}
     return {"path": path, "prose": boards.prose(path), "summary": boards.summary(path),
             "tree": [(d, r.get("id", ""), str(r.get("status", "")), boards.label(r, col))
                      for d, r in boards.tree(found)],
@@ -2795,6 +2809,7 @@ def cmd_submit(argv):
     # order with nothing to run -- a gate cut with no `gate-proof`.
     orders = {**(st.get("prefill") or {}), **(step.get("prefill") or {}),
               **_ruled_proof(st)}
+    orders = {**orders, **_suite_order(form, orders, check_root)}
     commands = [(f["id"], _resolve_command(orders.get(f["id"], ""), check_root))
                 for f in form["fields"] if f.get("kind") == "check"
                 and forms.leading_word(str(orders.get(f["id"], ""))) not in forms.NULL_WORDS]
@@ -2806,6 +2821,35 @@ def cmd_submit(argv):
         return cmd_status([wid])  # the room says the proof is still running
     print(f"submitted {step['id']}\n")
     return cmd_status([wid])
+
+
+# [suite-beside-proof]
+# Rationale: a gate's proof runs the gate's own tests, so a change that breaks
+#   a test elsewhere lands unseen. Across five repo tasks on the bench, the
+#   engine broke three previously passing tests and the one-shot arms one;
+#   the only repository with no breakage had a standing ruling that every
+#   proof also runs the full suite. The engine now runs the palette's `test`
+#   after `proof` on every round that has a `suite` check, so no planner has
+#   to remember to ask for it.
+# Rejected: wording in PLAN.toml asking for `&& palette:test` -- a rule each
+#   planner can forget, where the engine knows the suite already.
+# See: constellation-bench repo-task baseline 2026-12-02
+def _suite_order(form, orders, root):
+    """`{"suite": "palette:test"}` when the form carries a `suite` check and
+    the proof runs part of the palette's `test` suite (`palette:test <tests>`)
+    without running all of it; else `{}`."""
+    if not any(f["id"] == "suite" and f.get("kind") == "check" for f in form["fields"]):
+        return {}
+    # Only a proof that runs part of the palette's own suite: one that runs
+    # some other command entirely says nothing about which suite is the
+    # project's, and the whole of it is then not the engine's to guess.
+    parts = [part.strip() for part in str(orders.get("proof", "")).split("&&")]
+    narrowed = [part for part in parts if part.startswith("palette:test ")]
+    if "palette:test" in parts or not narrowed:
+        return {}
+    if not _palette(root).get("commands", {}).get("test"):
+        return {}
+    return {"suite": "palette:test"}
 
 
 # [ruled-proof-read-live]
@@ -4848,7 +4892,29 @@ def _mint_projected_gate(wid, asm, step, st, fields):
         cut_so_far = sum(1 for s in st["steps"]
                          if s.get("segment") == target["id"]
                          and s.get("dispatches") == target["dispatches"])
-        _mint_gates(wid, target, gates, start=cut_so_far + 1)
+        start = cut_so_far + 1
+        _mint_gates(wid, target, [_relabel_tree(g, start) for g in gates], start=start)
+
+
+# [tree-labels-follow-gate-ids]
+# Rationale: PLAN.toml has the planner mark call-tree nodes by the gate's
+#   position in its own cut (`THIS GATE (g2)`), since it cannot know the ids
+#   the engine will give them. A later cut's gates are numbered on from the
+#   ones already run, so position 1 of the third cut becomes g3, and an
+#   implementer reading `THIS GATE (g1)` against its own id g3 took another
+#   gate's nodes for its own and blocked (tennis-canonical run, 2026-12-02).
+#   The labels are rewritten to the ids the gates are minted with.
+# Rejected: asking the planner to guess engine ids -- a remint or a dropped
+#   gate shifts them after the cut is written.
+def _relabel_tree(gate, start):
+    """`gate` with each `THIS GATE (g<position>)` in its call-tree renamed to
+    the id that position is minted as when the cut's numbering begins at
+    `start`. Unchanged where the cut starts at g1 or carries no tree."""
+    tree = gate.get("call-tree")
+    if not tree or start == 1:
+        return gate
+    relabel = lambda m: f"{m.group(1)}g{start + int(m.group(2)) - 1}{m.group(3)}"
+    return {**gate, "call-tree": re.sub(r"(THIS GATE \(\s*)g(\d+)(\s*\))", relabel, tree)}
 
 
 # [resume-paused-child]
@@ -6025,16 +6091,25 @@ def cmd_trace(argv):
     different reader with different needs.
     """
     wid = argv[0]
-    if not journal.exists(wid):
+    # [trace-reads-the-archive]
+    # Rationale: a closed run's work location is swept to
+    #   `.agent-work/archive/` (`_sweep_to_archive`), and the trace is most
+    #   wanted after a run closes; it refused every closed run as unknown. An
+    #   archived run is read under its archive id and printed under its own.
+    held = wid
+    if not journal.exists(wid) and journal.exists(f"archive.{wid}"):
+        held = f"archive.{wid}"
+    if not journal.exists(held):
         _no_run(wid)
     # Relative to this run's own `.agent-work` -- not a literal cwd-relative
     # one -- since a traced run's tree may be a worktree's rather than here.
-    agent_work = journal.root_for(wid) / ".agent-work"
+    agent_work = journal.root_for(held) / ".agent-work"
     rows = []
-    for path in sorted(journal.location(wid).glob("**/journal.toml")):
-        run = str(path.parent.relative_to(agent_work)).replace(os.sep, ".")
+    for path in sorted(journal.location(held).glob("**/journal.toml")):
+        stored = str(path.parent.relative_to(agent_work)).replace(os.sep, ".")
+        run = stored.removeprefix("archive.") if held != wid else stored
         rows += [(e.get("at", ""), run, i, e)
-                 for i, e in enumerate(journal.read(run))]
+                 for i, e in enumerate(journal.read(stored))]
     # Stamps are second-resolution, so ties need a tiebreak, and the tie that
     # matters is a child's `closed` against the `return` it causes in its
     # parent -- the exact seam this verb exists to debug. Deepest run first
@@ -6042,7 +6117,7 @@ def cmd_trace(argv):
     rows.sort(key=lambda r: (r[0], -r[1].count("."), r[1], r[2]))
     print(render.trace(wid, rows))
     if "--yield" in argv:
-        table = render.review_yield(review_yield.run_yield(wid))
+        table = render.review_yield(review_yield.run_yield(held))
         if table:
             print("\n" + table)
     return 0
