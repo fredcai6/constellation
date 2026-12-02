@@ -51,7 +51,21 @@ def to_mal(cases):
     return "\n".join(lines) + "\n", at
 
 
-def failed_cases(impl, tests_dir, runtest, stage, at, timeout=300):
+def groups_of(cases_dir, stage):
+    """A step's cases files: `<stage>.txt` and any `<stage>.<tag>.txt` beside
+    it. Each is one planner's opinion and is typed into its own session, so
+    merging opinions never interleaves one's definitions with another's."""
+    d = pathlib.Path(cases_dir)
+    out = {}
+    for p in sorted(d.glob(f"{stage}.txt")) + sorted(d.glob(f"{stage}.*.txt")):
+        tag = p.name[len(stage) + 1:-4] or "a"
+        cases = parse(p.read_text(errors="replace"))
+        if cases:
+            out[tag] = cases
+    return out
+
+
+def failed_cases(impl, tests_dir, runtest, stage, at, timeout=300, testname=None):
     """Indexes of the cases `impl` does not pass at `stage`: failed, timed
     out, or never reached because the REPL died. `None` where it has no such step."""
     impl = pathlib.Path(impl)
@@ -65,7 +79,7 @@ def failed_cases(impl, tests_dir, runtest, stage, at, timeout=300):
         (tmp / "impl" / "run").chmod(0o755)
         try:
             r = subprocess.run([sys.executable, str(runtest), "--continue-after-fail", "--test-timeout", "5",
-                                f"../tests/{stage}.mal", "--", "./run"], cwd=tmp / "impl",
+                                f"../tests/{testname or stage}.mal", "--", "./run"], cwd=tmp / "impl",
                                capture_output=True, text=True, timeout=timeout,
                                env={**os.environ, "STEP": stage})
             out = r.stdout
@@ -87,14 +101,15 @@ def evaluate(cases_dir, source, stages, runs_dir, workers=None):
         for p in (source / "impls" / "tests").iterdir():
             if p.is_file() and not re.match(r"step.*\.mal$", p.name):
                 shutil.copy(p, tests / p.name)
-        at, counts = {}, {}
-        for p in sorted(pathlib.Path(cases_dir).glob("*.txt")):
-            cases = parse(p.read_text(errors="replace"))
-            counts[p.stem] = len(cases)
-            if cases and p.stem in stages:
-                text, at[p.stem] = to_mal(cases)
-                (tests / f"{p.stem}.mal").write_text(text)
-        have = [s for s in stages if s in at]
+        at, counts, texts = {}, {}, {}      # keyed by (stage, group)
+        for st in stages:
+            for tag, cases in groups_of(cases_dir, st).items():
+                text, at[(st, tag)] = to_mal(cases)
+                texts[(st, tag)] = cases
+                (tests / f"{st}__{tag}.mal").write_text(text)
+            counts[st] = sum(len(v) for (s2, _), v in texts.items() if s2 == st)
+        keys = sorted(at)
+        have = [s2 for s2 in stages if any(k[0] == s2 for k in keys)]
         runtest = source / "runtest.py"
         impls = [(json.loads(p.read_text()), p.parent / "work")
                  for p in sorted(pathlib.Path(runs_dir).glob("mal-*/record.json"))]
@@ -104,43 +119,42 @@ def evaluate(cases_dir, source, stages, runs_dir, workers=None):
         if corpus.exists():
             keep = set(corpus.read_text().split())
             impls = [(rec, work) for rec, work in impls if rec["run_id"] in keep]
-        jobs = [("ref", None, source / "impls" / "python3", s) for s in have]
-        jobs += [(rec["run_id"], rec, work, s) for rec, work in impls for s in have]
+        jobs = [("ref", source / "impls" / "python3", k) for k in keys]
+        jobs += [(rec["run_id"], work, k) for rec, work in impls for k in keys]
         with ThreadPoolExecutor(max_workers=workers or int(os.environ.get("WS_JOB_CORES", "2"))) as pool:
-            got = list(pool.map(lambda j: failed_cases(j[2], tests, runtest, j[3], at[j[3]]), jobs))
-        res = {(j[0], j[3]): g for j, g in zip(jobs, got)}
-        wrong = {s: res[("ref", s)] or set() for s in have}
-        right = {s: set(range(len(at[s]))) - wrong[s] for s in have}
+            got = list(pool.map(lambda j: failed_cases(j[1], tests, runtest, j[2][0], at[j[2]],
+                                                       testname=f"{j[2][0]}__{j[2][1]}"), jobs))
+        res = {(j[0], j[2]): g for j, g in zip(jobs, got)}
+        wrong = {k: res[("ref", k)] or set() for k in keys}
+        right = {k: set(range(len(at[k]))) - wrong[k] for k in keys}
         tally = {"defective": 0, "caught": 0, "sound": 0, "wolf": 0,
                  "defective_required": 0, "caught_required": 0}
         missed_at, catching = [], {}
-        texts = {s: parse((pathlib.Path(cases_dir) / f"{s}.txt").read_text(errors="replace")) for s in have}
         for rec, _ in impls:
-            hidden = {s["stage"]: s for s in rec["stages"]}
-            for s in have:
-                bad = res[(rec["run_id"], s)]
-                if bad is None or not right[s]:
+            hidden = {x["stage"]: x for x in rec["stages"]}
+            for st in have:
+                ks = [k for k in keys if k[0] == st and right[k]]
+                if not ks or any(res[(rec["run_id"], k)] is None for k in ks):
                     continue
-                h = hidden[s]
-                fails = bool(bad & right[s])
-                sound_all = h.get("with_deferred_passing", 0) >= hidden_total[s]
-                if sound_all:
+                shown = [" => ".join(texts[k][i]) for k in ks for i in sorted(res[(rec["run_id"], k)] & right[k])]
+                fails = bool(shown)
+                h = hidden[st]
+                if h.get("with_deferred_passing", 0) >= hidden_total[st]:
                     tally["sound"] += 1
                     tally["wolf"] += fails
                 else:
                     tally["defective"] += 1
                     tally["caught"] += fails
-                    if fails:   # which right cases showed the defect, for reading afterwards
-                        catching[f"{rec['run_id'][4:]}:{s}"] = [
-                            " => ".join(texts[s][i]) for i in sorted(bad & right[s])[:4]]
-                    if not fails:
-                        missed_at.append(f"{rec['run_id'][4:]}:{s}")
+                    if fails:
+                        catching[f"{rec['run_id'][4:]}:{st}"] = shown[:4]
+                    else:
+                        missed_at.append(f"{rec['run_id'][4:]}:{st}")
                 if not h["passed"]:
                     tally["defective_required"] += 1
                     tally["caught_required"] += fails
         return {"cases": sum(counts.values()), "cases_by_stage": counts, "steps_with_cases": len(have),
                 "right": sum(len(v) for v in right.values()),
-                "wrong_by_stage": {s: len(v) for s, v in wrong.items() if v},
+                "wrong_by_stage": {f"{k[0]}.{k[1]}": len(v) for k, v in wrong.items() if v},
                 **tally, "missed_at": missed_at, "catching": catching}
 
 
