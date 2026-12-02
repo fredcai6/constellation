@@ -177,7 +177,9 @@ never a description: the engine runs this string through the shell.
 - It runs every case in `shows`, through the project's real entry point.
 - A later gate's proof names tests that gate adds (its own new test file,
   or its own test ids), so it still fails after the gates ahead of it land.
-- Name a palette entry where one applies: `palette:test tests/x.py`.
+- Name a palette entry where one applies: `palette:test tests/x.py`. A
+  proof written that way gets the project's whole suite run after it, so
+  name only this gate's own tests.
 
 The engine runs it when you submit and prints what it did, runs it again
 when the gate lands, and once more when the run closes."""
