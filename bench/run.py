@@ -269,7 +269,7 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
 
 SMOKE_FAILED = """Run at a terminal, the way TASK.md says a step is used, `STEP={stage} ./run` did not behave as a REPL: {what}
 
-TASK.md: each step prints the prompt `user> `, reads one line from standard input, prints the result, and repeats until end of input. The prompt comes first, before anything is typed."""
+TASK.md: each step prints the prompt `user> `, reads one line from standard input, prints the result, and repeats until end of input. The prompt comes first, before anything is typed, and an error is a result like any other: it is printed and the next prompt follows."""
 
 
 def smoke(workdir, stage, timeout=8):
@@ -309,6 +309,14 @@ def smoke(workdir, stage, timeout=8):
         if not ok:
             return ("after `7` was typed, the program did not print `7` back and then a new prompt "
                     f"(the terminal showed {seen[-120:]!r}, which includes the echo of what was typed)")
+        # A line that cannot be read must cost one answer, not the session: the
+        # worst runs were a REPL that died on its first error, taking every
+        # later line with it.
+        os.write(fd, b")\n")
+        ok, seen = read_until(rb"user> ", timeout)
+        if not ok:
+            return ("after a lone `)` was typed, no new prompt came back: a line the program cannot read or "
+                    f"evaluate must print its error and leave the REPL running (the terminal showed {seen[-120:]!r})")
         return ""
     finally:
         try:
@@ -525,11 +533,11 @@ def generate_tests(workdir, taskdir, stage, stages=None):
     return own
 
 
-TDD_CODER = """You are the implementer for one step of this task: {stage}. Your one job is to make that step's tests pass. You do not write or change tests or cases.
+TDD_CODER = """You are the implementer for one step of this task: {stage}. Your one job is to build this step as its units describe it. You do not write or change tests or cases.
 
-Read TASK.md, then units/{stage}.txt: the guide's section for this step, cut into numbered units. tests/test_{stage}.py is generated from the cases files, one test a case, each named for the cases file and line it comes from: this step's own cases (cases/{stage}.txt, and cases/{stage}.b.txt and so on where more than one planner wrote a list; each case ends with the unit it came from), and the cases of the steps before it, because a later step still does what the earlier ones did. `python3 -m unittest tests.test_{stage}` runs them by using the step at a terminal. Build {stage}.py and whatever shared modules it needs{first} so that those tests pass, and so that the steps before it still pass theirs ({earlier}).
+Read TASK.md, then units/{stage}.txt: the guide's section for this step, cut into numbered units. Build everything the units say this step does, whether or not a case asks for it: the cases check the step, they do not define it, and they are a sample. Where you know how such a thing ordinarily behaves and the units do not say otherwise (what an empty or nil argument gives, how a value prints), build it the ordinary way. tests/test_{stage}.py is generated from the cases files, one test a case, each named for the cases file and line it comes from: this step's own cases (cases/{stage}.txt, and cases/{stage}.b.txt and so on where more than one planner wrote a list; each case ends with the unit it came from), and the cases of the steps before it, because a later step still does what the earlier ones did. `python3 -m unittest tests.test_{stage}` runs them by using the step at a terminal. Build {stage}.py and whatever shared modules it needs{first} so that those tests pass, and so that the steps before it still pass theirs ({earlier}).
 
-Do not edit anything under tests/, cases/ or units/. If you believe a case is wrong, leave it and add one line to NOTES.md: `<cases file> line <n>: <why, and which unit says so>`.
+Do not edit anything under tests/, cases/ or units/. Where a case and a unit disagree, or a unit's example and its own definition disagree, build what the definition says, leave the case failing, and add one line to NOTES.md: `<cases file> line <n>: <why, and which unit says so>`. A case left failing with such a line is finished work, not unfinished work.
 
 Each function or class you write or change gets a docstring saying what it does, and above it a comment saying why it is the way it is:
 
@@ -540,7 +548,7 @@ Each function or class you write or change gets a docstring saying what it does,
 
 A slug is used once in the whole tree: a function copied into a new file gets a new slug. Write these while you make the choice, in the code's own terms.
 
-Your turn ends when this step's tests pass, or when you can get no further. Your last message says which, and lists any tests still failing."""
+Your turn ends when the step does what its units say and every case either passes or has its line in NOTES.md. Your last message lists any tests still failing and why."""
 
 TDD_REWORK = """You are the implementer for one step of this task: {stage}. An earlier session built it and it is not yet right. Your one job is to make its tests pass. You do not write or change tests or cases.
 
