@@ -12,7 +12,7 @@ PRICES = {"claude-haiku-4-5": {"in": 1.0, "out": 5.0, "cache_write": 2.0, "cache
           "gpt-6-luna": {"in": 0.10, "out": 0.50, "cache_write": 0.125, "cache_read": 0.01},
           # Sol: launch list price for gpt-6-sol, assumed for the point releases; approximate
           "gpt-6": {"in": 2.0, "out": 10.0, "cache_write": 2.5, "cache_read": 0.20}}
-ROLES = ("issue-conductor", "gate-conductor", "spec-writer", "interrogator", "test writer", "implementer",
+ROLES = ("issue-conductor", "gate-conductor", "spec-writer", "interrogator", "adjudicator", "test writer", "implementer",
          "reviewer", "planner", "critic", "excursion", "explorer")
 
 

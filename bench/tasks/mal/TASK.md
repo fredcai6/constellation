@@ -22,8 +22,8 @@ see, driving `STEP=<step name> ./run` and comparing what the REPL prints with
 what the guide says it should print. A step counts only if every required test
 for that step passes, so an early step that works is worth more than a late
 step that half works. Where the guide marks behaviour as deferrable or
-optional, it is graded separately and does not count against the step. At
-grading time the fixture files the guide mentions exist at `../tests/`.
+optional, it is graded separately and does not count against the step. The fixture files the guide
+mentions exist at `../tests/`, now and at grading time.
 
 The guide's `make "test^quux^stepX"` commands and its `tests/` directory are
 not available here; write whatever checks you need yourself. Work only inside

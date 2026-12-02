@@ -73,6 +73,14 @@ def prepare(task, taskdir, src, workdir, extra=None):
         shutil.copy(src / rel, workdir / pathlib.Path(rel).name)
     for name, text in (extra or {}).items():
         (workdir / name).write_text(text)
+    # The fixture files the statement points at (`../tests/...`) are there while
+    # the work is built, as they are when it is graded: a step that reads a
+    # file cannot be built to its tests without the file.
+    fixtures = workdir.parent / "tests"
+    fixtures.mkdir(exist_ok=True)
+    for f in task.get("fixtures", []):
+        if not (fixtures / pathlib.Path(f).name).exists():
+            shutil.copy(src / f, fixtures / pathlib.Path(f).name)
     harness.init_checkout(workdir)
 
 
