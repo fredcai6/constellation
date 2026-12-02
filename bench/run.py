@@ -345,7 +345,7 @@ Do not edit anything under tests/ or cases/. If you believe a test is wrong, lea
 
 Above each function or class you write or change, say why it is the way it is, in this form:
 
-    # [short-slug-naming-its-purpose]
+    # [<a-short-kebab-slug-naming-its-purpose>]
     # Rationale: why it is built this way.
     # Rejected: an alternative you weighed and why it loses. Only where there was one.
     # Limit: what it knowingly does not handle. Only where there is one.
@@ -541,7 +541,7 @@ Do not edit anything under tests/, cases/ or units/. Where a case and a unit dis
 
 Each function or class you write or change gets a docstring saying what it does, and above it a comment saying why it is the way it is:
 
-    # [short-slug-naming-its-purpose]
+    # [<a-short-kebab-slug-naming-its-purpose>]
     # Rationale: why it is built this way.
     # Rejected: an alternative you weighed and why it loses. Only where there was one.
     # Limit: what it knowingly does not handle. Only where there is one.

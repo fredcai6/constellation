@@ -138,12 +138,15 @@ the five in `standards/approach.md` it serves."""
 What shows `purpose` is true: the cases, one a line, each something a
 person does and what they then see (`<input> => <what comes back>`).
 
-Take them from what the spec answers to: the issue, a guide, a standard.
-Go through its text for the part this gate builds, section by section, and
-give every behaviour it states a case, in its own examples where it has
-them. A behaviour it lets a builder put off still gets a case here once
-this gate, or a later one in this cut, stands on it. Where the source gives
-no example, write the case yourself and say so on its line.
+Take them from what the spec answers to: the issue, a guide, a standard,
+the code it changes. Number that text's units for the part this gate
+builds (each rule, paragraph or example is one: U1, U2), and answer every
+unit: one case or more ending `; U3`, or a line `U4 none: <why it needs no
+case>`. Use the source's own examples where it has them, and read any file
+it points to. A behaviour it lets a builder put off still gets a case here
+once this gate, or a later one in this cut, stands on it. Where a user will
+give an input the source is silent on (nothing, empty, a mistake), write
+the ordinary behaviour as a case and mark it `; ours`.
 
 This is the list the gate is built and reviewed against. A sample of it is
 not the list, and a line no one could run is not a case."""
