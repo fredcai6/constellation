@@ -12,7 +12,7 @@ it cost (wall time, dollars, tokens, tool calls, by role) and what it earned
 (per-stage test counts). The final working directory is kept beside it, so a
 score can be re-derived without running the model again.
 """
-import argparse, datetime, json, os, pathlib, re, shutil, signal, subprocess, tempfile, time, tomllib
+import argparse, datetime, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time, tomllib
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -195,6 +195,62 @@ def _until_retry(said, now=None):
 
 INSTALLED_ENGINE = pathlib.Path.home() / ".claude" / "constellation"
 
+# The `local` agent: Claude Code driving a model served on this machine, through
+# bench/local_proxy.py (which makes its requests acceptable to the model's chat
+# template). The proxy's address is set once the run starts it.
+LOCAL = {"url": "", "context": "60000"}
+
+
+def local_env():
+    """Environment for a Claude Code session on the local model. The context
+    cap keeps one session inside the server's shared context pool."""
+    return {"ANTHROPIC_BASE_URL": LOCAL["url"], "ANTHROPIC_API_KEY": "local",
+            "ANTHROPIC_AUTH_TOKEN": "", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": LOCAL["context"],
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW": LOCAL["context"]}
+
+
+def local_wrapper(workdir, task):
+    """`bench-local <model> <brief>`: one Claude Code session on the local model,
+    in the same sandbox a Codex session of a repo task gets."""
+    bindir = workdir.parent / f"{workdir.name}-fakebin"
+    bindir.mkdir(exist_ok=True)
+    hide, keep = hidden_from(task or {})
+    home = pathlib.Path.home()
+    hide = [*hide, home / ".claude" / "projects" / "-home-tommy-projects" / "memory"]
+    if not (bindir / "gh").exists():
+        (bindir / "gh").write_text('#!/bin/sh\nexit 0\n')
+        (bindir / "gh").chmod(0o755)
+    env = " ".join(f"--setenv {k} '{v}'" for k, v in local_env().items())
+    box = ("bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --die-with-parent "
+           f"--bind {workdir} {workdir} --bind {home / '.claude'} {home / '.claude'} "
+           + (f"--bind {home / '.claude.json'} {home / '.claude.json'} " if (home / '.claude.json').exists() else "")
+           + "".join(f"--tmpfs {d} " for d in hide if d.is_dir())
+           + "".join(f"--ro-bind {d} {d} " for d in keep)
+           + (f"--ro-bind {bindir / 'gh'} {shutil.which('gh')} " if shutil.which("gh") else "")
+           + f"--unsetenv PYTEST_PLUGINS {env}")
+    path = bindir / "bench-local"
+    text = ('#!/bin/sh\nmodel="$1"; brief="$2"\n'
+            f'exec {box} -- claude -p "$brief" --model "$model" --allowedTools Bash Read Write Edit '
+            f'--append-system-prompt "{harness.HEADLESS.replace(chr(34), chr(39))}" '
+            '--setting-sources project --strict-mcp-config </dev/null\n')
+    if not path.exists() or path.read_text() != text:
+        tmp = bindir / f"bench-local.{os.getpid()}.{time.monotonic_ns()}"
+        tmp.write_text(text)
+        tmp.chmod(0o755)
+        os.replace(tmp, path)
+    return str(path)
+
+
+def agent_cmd(limits, workdir, task, model, brief):
+    """The command for one session of `brief` in `workdir`, in the run's harness."""
+    if limits.agent == "codex":
+        return [codex_wrapper(workdir, nested=False, task=task), model, brief]
+    if limits.agent == "local":
+        return [local_wrapper(workdir, task), model, brief]
+    return ["claude", "-p", brief, "--model", model, *TOOLS, "--append-system-prompt",
+            harness.HEADLESS, "--setting-sources", "project", "--strict-mcp-config"]
+
 CODEX_WRAPPER = """#!/bin/sh
 # One Codex session for the bench: `bench-agent <model> <brief>`.
 # The outermost session makes the sandbox and every session it starts stays
@@ -286,8 +342,8 @@ def run_plain(task, taskdir, src, workdir, model, limits, rundir):
     # of the full statement, the control for a spec written from the same ask
     prepare(task, taskdir, src, workdir,
             statement="ASK.md" if os.environ.get("BENCH_STATEMENT") == "ask" else "ISSUE.md")
-    if limits.agent == "codex":
-        cmd = [codex_wrapper(workdir, nested=False, task=task), model, PLAIN_BRIEF]
+    if limits.agent in ("codex", "local"):
+        cmd = agent_cmd(limits, workdir, task, model, PLAIN_BRIEF)
     else:
         # `--setting-sources project` keeps the user's own skills, memory and
         # instructions out of the control arm: it gets the statement and nothing else.
@@ -909,9 +965,11 @@ def interview(task, taskdir, workdir, model, limits, rundir, session, most=10):
                    "--sandbox", "read-only", "-o", str(out),
                    PRINCIPAL.format(issue=issue, interview=so_far, question=question)]
             if limits.agent != "codex":
-                cmd = ["claude", "-p", cmd[-1], "--model", model, "--setting-sources", "project",
-                       "--strict-mcp-config", "--output-format", "text"]
-            limits.run(cmd, tmp, dict(os.environ), rundir / "principal.log")
+                cmd = ["sh", "-c", 'claude -p "$1" --model "$2" --setting-sources project '
+                       '--strict-mcp-config --output-format text > "$3"', "owner",
+                       cmd[-1], model, str(out)]
+            env = {**os.environ, **(local_env() if limits.agent == "local" else {})}
+            limits.run(cmd, tmp, env, rundir / "principal.log")
             answer = out.read_text(errors="replace").strip() if out.exists() else ""
         asked += 1
         with open(log, "a") as f:
@@ -947,10 +1005,7 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     def session(brief, log="sessions.log"):
         if limits.hit:
             return
-        cmd = ([codex_wrapper(workdir, nested=False, task=task), model, brief] if limits.agent == "codex"
-               else ["claude", "-p", brief, "--model", model, *TOOLS, "--append-system-prompt",
-                     harness.HEADLESS, "--setting-sources", "project", "--strict-mcp-config"])
-        limits.run(cmd, workdir, env, rundir / log)
+        limits.run(agent_cmd(limits, workdir, task, model, brief), workdir, env, rundir / log)
 
     def commit(message):
         git("add", "-A", cwd=workdir)
@@ -1058,7 +1113,7 @@ def main():
     ap.add_argument("--task", required=True)
     ap.add_argument("--arm", required=True, choices=sorted(ARMS))
     ap.add_argument("--tier", default="light")
-    ap.add_argument("--agent", default="claude", choices=["claude", "codex"],
+    ap.add_argument("--agent", default="claude", choices=["claude", "codex", "local"],
                     help="the harness every session runs in")
     ap.add_argument("--model", help="model id for every session; default is the palette's tier "
                                     "for claude and gpt-6-luna for codex")
@@ -1080,7 +1135,17 @@ def main():
         rec = json.load(open(rundir / "record.json"))
     else:
         started = datetime.datetime.now().astimezone()
-        model = a.model or ("gpt-6-luna" if a.agent == "codex" else harness.tier_model(a.tier))
+        model = a.model or {"codex": "gpt-6-luna", "local": "qwen-27b"}.get(a.agent) or harness.tier_model(a.tier)
+        if a.agent == "local":
+            import socket
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]
+            proxy = subprocess.Popen([sys.executable, "-m", "bench.local_proxy", str(port)], cwd=ROOT,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            LOCAL["url"] = f"http://127.0.0.1:{port}"
+            import atexit
+            atexit.register(proxy.terminate)
+            time.sleep(1)
         label = a.tier if a.agent == "claude" and not a.model else model.replace(".", "")
         run_id = f"{a.task}-{a.arm}-{label}-{started:%Y%m%dT%H%M%S}-{os.getpid() % 1000:03d}"
         rundir = out / run_id
