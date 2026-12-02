@@ -102,8 +102,8 @@ def test_brief_matches_dispatch_lines_construction_with_tree():
     assert lines[0] == "  brief -- d1.g1"
     assert lines[1:1 + len(expected)] == expected
     assert not any("open it:" in l for l in lines)
-    finishing = (f"    finishing:   fill GATE_CLOSE.toml, then: "
-                 f"{render.located('spine d1.g1 close')}")
+    finishing = (f"    finishing:   fill your response form (GATE_CLOSE.toml; your orders "
+                 f"print its path), then: {render.located('spine d1.g1 close')}")
     assert finishing in lines
     # the posture itself follows the header, in full
     posture = lines[lines.index("  your posture"):]

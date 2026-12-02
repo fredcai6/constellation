@@ -48,9 +48,11 @@ def _fill_route(wid, resolution):
 # The `tests:` lens: the first of the three the assembly declares
 # (assemblies/run-a-gate/ASSEMBLY.toml), what a fresh round's panelist p1
 # reads for.
-DEFAULT_LENS = ("tests: are these the right tests, or could the work be "
-                "substantially wrong while they pass -- and does anything "
-                "watch the important thing pass through the whole project "
+DEFAULT_LENS = ("tests: start from `shows` in your orders -- is every case there a test "
+                "that runs through the project's real entry point and would fail if the "
+                "case did? Name each case with no such test. Then: are these the right "
+                "tests, or could the work be substantially wrong while they pass -- and "
+                "does anything watch the important thing pass through the whole project "
                 "rather than only its pieces")
 
 

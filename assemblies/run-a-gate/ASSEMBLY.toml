@@ -101,7 +101,7 @@ panel-binds = "revise"
   form = "skills/reviewer/forms/REVIEW.toml"
   worker = "reviewer"
   model = "standard"
-  criteria = "tests: are these the right tests, or could the work be substantially wrong while they pass -- and does anything watch the important thing pass through the whole project rather than only its pieces"
+  criteria = "tests: start from `shows` in your orders -- is every case there a test that runs through the project's real entry point and would fail if the case did? Name each case with no such test. Then: are these the right tests, or could the work be substantially wrong while they pass -- and does anything watch the important thing pass through the whole project rather than only its pieces"
 
   # `shape` is one question at two scales: placement against the existing
   # code and against the plan's call-tree, which the gate's prefill carries.
@@ -126,7 +126,7 @@ panel-binds = "revise"
   form = "skills/reviewer/forms/REVIEW.toml"
   worker = "reviewer"
   model = "standard"
-  criteria = "break: try to make the gate's purpose false. Write scenarios its own tests do not contain, ones a real run could reach, and run them through the project's real entry point rather than through the unit under test. A finding is something you ran; the diff tells you where to aim"
+  criteria = "break: try to make the gate's purpose false. Write scenarios its own tests do not contain, ones a real run could reach, and run them through the project's real entry point rather than through the unit under test. Start with one plain use of the whole product as its user would, from the spec: start it, give it ordinary input, then one mistaken input, and check it still answers. A finding is something you ran; the diff tells you where to aim"
 
   # Every round after the first: one reader, reading for the two things a
   # later round has ever found -- the blocking findings answered, and nothing

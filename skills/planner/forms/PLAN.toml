@@ -25,8 +25,10 @@ Cut the next gates toward the spec's done.
    it. A cut that ends early is correct, not a failure: the engine asks for
    the next cut once the queue is empty.
 
-4. Give every gate a proof that fails now and passes only once that gate's
-   own work is done. A later gate's proof must still fail after the gates
+4. Say what shows each gate is done before you say how it is proved: its
+   `shows` lists the cases, taken from the source the spec answers to. Then
+   give every gate a proof that runs those cases, fails now, and passes
+   only once that gate's own work is done. A later gate's proof must still fail after the gates
    ahead of it land, so it names tests that gate adds: its own new test
    file, or its own test ids. The engine closes a queued gate whose proof
    already passes.
@@ -131,8 +133,37 @@ claim someone could test, not a summary of the change. Then name which of
 the five in `standards/approach.md` it serves."""
 
   [[field.item]]
+  id = "shows"
+  note = """
+What shows `purpose` is true: the cases, one a line, each something a
+person does and what they then see (`<input> => <what comes back>`).
+
+Take them from what the spec answers to: the issue, a guide, a standard,
+the code it changes. Number that text's units for the part this gate
+builds (each rule, paragraph or example is one: U1, U2), and answer every
+unit: one case or more ending `; U3`, or a line `U4 none: <why it needs no
+case>`. Use the source's own examples where it has them, and read any file
+it points to. A behaviour it lets a builder put off still gets a case here
+once this gate, or a later one in this cut, stands on it. Where a user will
+give an input the source is silent on (nothing, empty, a mistake), write
+the ordinary behaviour as a case and mark it `; ours`.
+
+This is the list the gate is built and reviewed against. A sample of it is
+not the list, and a line no one could run is not a case."""
+
+  [[field.item]]
   id = "scope"
   note = "Where the change lives, and what is out of bounds."
+
+  [[field.item]]
+  id = "settles"
+  optional = true
+  note = """
+The row ids from your orders' `obligations` (o1 o3) that are met in full
+once this gate lands. An obligation several gates build toward goes on the
+last gate that works on it, and on no earlier one: until that gate lands,
+the engine keeps the row open whatever an earlier gate claims. Leave it out
+where this gate finishes none."""
 
   [[field.item]]
   id = "proof"
@@ -143,7 +174,7 @@ never a description: the engine runs this string through the shell.
 
 - It fails now, before the work. A command that passes on an empty diff
   proves nothing.
-- It exercises the claim in `purpose` and covers what `scope` promised.
+- It runs every case in `shows`, through the project's real entry point.
 - A later gate's proof names tests that gate adds (its own new test file,
   or its own test ids), so it still fails after the gates ahead of it land.
 - Name a palette entry where one applies: `palette:test tests/x.py`.

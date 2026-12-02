@@ -231,7 +231,7 @@ decides = "resolution"
   form = "skills/critic/forms/CRITIC.toml"
   worker = "critic"
   model = "standard"
-  criteria = "proof: would each gate's own proof tell whether that chunk landed -- failing now, passing only once its purpose is true"
+  criteria = "proof: would each gate's own proof tell whether that chunk landed -- failing now, passing only once its purpose is true? Read each gate's `shows` beside the source the spec answers to: name every behaviour that source states for the gate's part that no case shows, and every case no one could run"
 
   [[segment.transition.panel]]
   form = "skills/critic/forms/CRITIC.toml"

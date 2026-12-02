@@ -24,7 +24,7 @@ def test_what_the_referring_field_writes_itself_wins(tmp_path):
     assert field["id"] == "spec" and field["optional"] is True
     assert field["note"] == "only for remint"
     assert field["kind"] == "plan"
-    assert [it["id"] for it in field["item"]][:3] == ["purpose", "scope", "proof"]
+    assert [it["id"] for it in field["item"]][:5] == ["purpose", "shows", "scope", "settles", "proof"]
 
 
 def test_a_same_as_that_names_no_such_field_fails_loudly(tmp_path):

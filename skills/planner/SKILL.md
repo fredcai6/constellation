@@ -30,6 +30,12 @@ own: a panel reads it cold beside the spec, the open obligations and what
 has landed. Everything it relies on is written in it or visible in the
 tree.
 
+**A gate says what shows it before it says how it is proved.** `shows` is
+the list of cases that make the gate's purpose true, drawn from the source
+the spec answers to, every behaviour that source states for this part and
+not a sample. The proof runs that list. A gate built against "what the
+guide requires" is built against whatever the builder happened to recall.
+
 **A gate carries two proofs.**
 
 - `proof` is true when the issue ends. The engine runs it when you submit,
