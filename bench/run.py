@@ -998,6 +998,8 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     # checkout or its history: the builder cannot read past its spec
     prepare(task, taskdir, src, workdir, statement=statement)
     (workdir / "TASK.md").unlink(missing_ok=True)
+    git("add", "-A", cwd=workdir)
+    git("commit", "--quiet", "-m", "the statement alone", cwd=workdir)
     py = task["python"]
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTEST_PLUGINS")}
     phases, t = {}, time.time()
@@ -1020,7 +1022,8 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
             if line.startswith("??"):
                 (workdir / rel).unlink(missing_ok=True)
             else:
-                git("checkout", "--quiet", "HEAD", "--", rel, cwd=workdir)
+                subprocess.run(["git", "checkout", "--quiet", "HEAD", "--", rel], cwd=workdir,
+                               capture_output=True)
 
     # 0. an interview with the owner's stand-in, where asked for
     asked = 0
