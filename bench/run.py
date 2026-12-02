@@ -84,8 +84,7 @@ def prepare(task, taskdir, src, workdir, extra=None, statement="ISSUE.md"):
     if task.get("kind") == "repo":
         score_repo.snapshot(src, task["base"], workdir)
         shutil.copy(taskdir / statement, workdir / statement)
-        if statement == "ISSUE.md":
-            (workdir / "TASK.md").write_text(REPO_TASK.format(python=task["python"]))
+        (workdir / "TASK.md").write_text(REPO_TASK.format(python=task["python"], statement=statement))
         for name, text in (extra or {}).items():
             (workdir / name).write_text(text)
         harness.init_checkout(workdir)
@@ -108,12 +107,12 @@ def prepare(task, taskdir, src, workdir, extra=None, statement="ISSUE.md"):
 
 REPO_TASK = """# Task
 
-This directory is a checkout of a working repository. ISSUE.md describes a
-change to it: make that change, so the repository does what ISSUE.md asks.
+This directory is a checkout of a working repository. {statement} describes a
+change to it: make that change, so the repository does what {statement} asks.
 
 - Read the repository's own agent guide and docs first (AGENTS.md, CLAUDE.md,
   README, docs/) where it has them, and follow its conventions.
-- The names listed under "Interface the checks use" in ISSUE.md are fixed:
+- The names listed under "Interface the checks use" in {statement} are fixed:
   use them exactly.
 - Run Python and the tests with `{python}` (for example
   `{python} -m pytest -q`). Do not install packages.
@@ -247,7 +246,10 @@ def codex_wrapper(workdir, nested, task=None):
 
 
 def run_plain(task, taskdir, src, workdir, model, limits, rundir):
-    prepare(task, taskdir, src, workdir)
+    # `BENCH_STATEMENT=ask` gives a repo task's one-shot the thin ask in place
+    # of the full statement, the control for a spec written from the same ask
+    prepare(task, taskdir, src, workdir,
+            statement="ASK.md" if os.environ.get("BENCH_STATEMENT") == "ask" else "ISSUE.md")
     if limits.agent == "codex":
         cmd = [codex_wrapper(workdir, nested=False, task=task), model, PLAIN_BRIEF]
     else:
@@ -257,7 +259,8 @@ def run_plain(task, taskdir, src, workdir, model, limits, rundir):
                "--append-system-prompt", harness.HEADLESS,
                "--setting-sources", "project", "--strict-mcp-config"]
     limits.run(cmd, workdir, dict(os.environ), rundir / "sessions.log")
-    return {"work": workdir, "conductor_sessions": 1}
+    return {"work": workdir, "conductor_sessions": 1,
+            "statement": "ASK.md" if os.environ.get("BENCH_STATEMENT") == "ask" else "ISSUE.md"}
 
 
 def repo_palette(src, task, dispatch, model):
@@ -1018,7 +1021,7 @@ def main():
         json.dump(rec, open(rundir / "record.json", "w"), indent=1)
         brief = {k: rec.get(k) for k in (
             "run_id", "task", "arm", "agent", "model", "engine_commit", "started", "wall_seconds",
-            "limit_hit", "engine_end", "sessions", "cost_usd", "tool_calls_total")}
+            "limit_hit", "engine_end", "sessions", "cost_usd", "tool_calls_total", "statement")}
         sc = rec["repo_score"]
         brief.update(targets_passing=sc["targets_passing"], targets_total=sc["targets_total"],
                      regressions=sc["regressions"])
