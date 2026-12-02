@@ -136,7 +136,29 @@ class Limits:
             self.hit = "budget"
         return self.hit
 
+    # [wait-out-usage-cap]
+    # Rationale: a provider's usage cap ends a session at once with "usage
+    #   limit ... try again at <time>". Tommy (2026-12-02): if a limit is hit,
+    #   wait. The session is started again once the cap lifts, and the wait is
+    #   added to the wall clock so it does not count against the run.
     def run(self, cmd, cwd, env, log):
+        """Run one agent session; started again after a provider's usage cap lifts."""
+        for _ in range(12):
+            start = pathlib.Path(log).stat().st_size if pathlib.Path(log).exists() else 0
+            self._run_once(cmd, cwd, env, log)
+            with open(log, errors="replace") as f:
+                f.seek(start)
+                said = f.read()
+            if "usage limit" not in said or self.hit:
+                return
+            wait = _until_retry(said)
+            self.waited = getattr(self, "waited", 0) + wait
+            self.deadline += wait
+            with open(log, "a") as out:
+                out.write(f"\n[bench] usage limit: waiting {wait}s before starting the session again\n")
+            time.sleep(wait)
+
+    def _run_once(self, cmd, cwd, env, log):
         """Run one agent session, stopping it and its children when a limit is hit."""
         with open(log, "a") as out:
             p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT,
@@ -155,6 +177,20 @@ class Limits:
                 os.killpg(p.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
+
+
+def _until_retry(said, now=None):
+    """Seconds until the retry time a usage-cap message names, plus two minutes;
+    half an hour where it names none."""
+    m = re.search(r"try again at (\d{1,2}):(\d{2})\s*([AP]M)", said)
+    if not m:
+        return 1800
+    now = now or datetime.datetime.now()
+    hour = int(m.group(1)) % 12 + (12 if m.group(3) == "PM" else 0)
+    at = now.replace(hour=hour, minute=int(m.group(2)), second=0, microsecond=0)
+    if at <= now:
+        at += datetime.timedelta(days=1)
+    return int((at - now).total_seconds()) + 120
 
 
 INSTALLED_ENGINE = pathlib.Path.home() / ".claude" / "constellation"
@@ -345,11 +381,7 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
         sessions += 1
         limits.run(cmd, harness.run_root(workdir), env, rundir / "sessions.log")
         idle = idle + 1 if journal_size(workdir) == before else 0
-        # a provider's usage cap ends a session at once and says so in the log;
-        # recorded as itself, it is not mistaken for a conductor that stalled
-        capped = "usage limit" in (rundir / "sessions.log").read_text(errors="replace")[-4000:]
         end = ("closed" if archive.exists() else limits.hit or
-               ("the agent's usage limit was reached" if capped else "") or
                ("two conductor sessions in a row recorded nothing" if idle >= 2 else "") or
                ("conductor session cap" if sessions >= max_sessions else ""))
     # a closed run's worktree is gone, and its journal is read from the checkout
@@ -1010,8 +1042,7 @@ def main():
                "wall_seconds": round(wall), "limit_hit": limits.hit,
                "budget_usd": a.budget_usd, "timeout_seconds": a.timeout, **got,
                "sessions_on_installed_engine": foreign,
-               "usage_capped": "usage limit" in (rundir / "sessions.log").read_text(errors="replace")
-               if (rundir / "sessions.log").exists() else False,
+               "usage_waited_seconds": getattr(limits, "waited", 0),
                **measure.summarise(workdir, task.get("leak-patterns", []), a.agent, started)}
 
     if task.get("kind") == "repo":
