@@ -62,7 +62,7 @@ def own_failing_lines(work, stage):
                            env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
     except subprocess.TimeoutExpired:
         return None
-    return {int(n) for n in re.findall(r"^(?:FAIL|ERROR): test_line_(\d+)", r.stdout + r.stderr, re.M)}
+    return {int(n) for n in re.findall(r"^(?:FAIL|ERROR): test_(?:%s_)?line_(\d+)" % re.escape(stage), r.stdout + r.stderr, re.M)}
 
 
 def attribute(rundir, source, stages):

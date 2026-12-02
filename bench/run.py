@@ -433,69 +433,93 @@ def run_staged(task, taskdir, src, workdir, model, limits, rundir):
             "own_tests_at_end": {s: {k: v[k] for k in ("ran", "failed", "ok")} for s, v in regress.items()}}
 
 
-TEST_FILE = '''"""Tests for {stage}, generated from cases/{stage}.txt: one test a case.
+TEST_FILE = '''"""Tests for {stage}, generated from the cases files: one test a case.
 
-Do not edit: change the case, and this file is written again. Each test is
-named for its case's line in the cases file. The whole file is typed into one
-session of the step, in order, and each test checks the answer to its own line.
+Do not edit: change the case, and this file is written again. A test is named
+for the cases file and the line its case sits on. Each cases file is typed
+into its own fresh session of this step, in order, and each test checks the
+answer to its own line. The cases of the steps before this one are here too:
+a later step still does what the earlier ones did.
 """
 import unittest
 
 from tests._repl import answers, matches
 
 STEP = "{stage}"
-CASES = {cases!r}     # (line in the cases file, what is typed, what is printed back)
-_got = None
+# cases file -> [(line in that file, what is typed, what is printed back)]
+GROUPS = {groups!r}
+_got = {{}}
 
 
-def got():
-    global _got
-    if _got is None:
-        _got = answers(STEP, [typed for _, typed, _ in CASES])
-    return _got
+def got(group):
+    if group not in _got:
+        _got[group] = answers(STEP, [typed for _, typed, _ in GROUPS[group]])
+    return _got[group]
 
 
 class Cases(unittest.TestCase):
     pass
 
 
-def _make(i, line, typed, expected):
+def _make(group, i, line, typed, expected):
     def test(self):
-        answer = got()[i]
+        answer = got(group)[i]
         said = "nothing: the program had stopped or gave no new prompt" if answer is None else repr(answer)
         self.assertTrue(matches(expected, answer),
-                        f"cases/{{STEP}}.txt line {{line}}: typed {{typed!r}}, expected {{expected!r}}, got {{said}}")
+                        f"cases/{{group}}.txt line {{line}} (run as {{STEP}}): typed {{typed!r}}, "
+                        f"expected {{expected!r}}, got {{said}}")
     return test
 
 
-for _i, (_line, _typed, _expected) in enumerate(CASES):
-    setattr(Cases, f"test_line_{{_line:03d}}", _make(_i, _line, _typed, _expected))
+for _group, _rows in GROUPS.items():
+    for _i, (_line, _typed, _expected) in enumerate(_rows):
+        setattr(Cases, f"test_{{_group}}_line_{{_line:03d}}", _make(_group, _i, _line, _typed, _expected))
 '''
 
+# From this step on a step evaluates what is typed, so what an earlier step
+# showed must still hold in a later one. Before it (the echo, and read-and-print
+# with no evaluation) the same input rightly gives a different answer.
+CARRIES_FROM = 2
 
-def generate_tests(workdir, taskdir, stage):
-    """Write tests/test_<stage>.py from cases/<stage>.txt. A case is uniform
+
+def generate_tests(workdir, taskdir, stage, stages=None):
+    """Write tests/test_<stage>.py from the cases files. A case is uniform
     enough here that turning it into a test needs no model: the list is the
-    planner's, the test is this script's, so the two cannot drift apart."""
+    planner's, the test is this script's, so the two cannot drift apart.
+
+    A step's tests are its own cases and the cases of every evaluating step
+    before it, run against this step. Each step is a separate program here,
+    so nothing else would notice a later step dropping what an earlier one
+    did: a run had `not` in step 4 and not in step 8, whose hidden tests use
+    it, with every one of its own tests passing."""
     from bench import cases_mal
     tests = workdir / "tests"
     tests.mkdir(exist_ok=True)
     (tests / "__init__.py").touch()
     shutil.copy(taskdir / "tools" / "_repl.py", tests / "_repl.py")
-    rows, path = [], workdir / "cases" / f"{stage}.txt"
-    for n, raw in enumerate(path.read_text(errors="replace").splitlines() if path.exists() else [], 1):
-        got = cases_mal.parse(raw)
-        if got:
-            rows.append((n, got[0][0], got[0][1]))
-    (tests / f"test_{stage}.py").write_text(TEST_FILE.format(stage=stage, cases=rows))
-    return len(rows)
+
+    def rows(s):
+        out, path = [], workdir / "cases" / f"{s}.txt"
+        for n, raw in enumerate(path.read_text(errors="replace").splitlines() if path.exists() else [], 1):
+            got = cases_mal.parse(raw)
+            if got:
+                out.append((n, got[0][0], got[0][1]))
+        return out
+    groups = {}
+    if stages and stage in stages and stages.index(stage) > CARRIES_FROM:
+        for earlier in stages[CARRIES_FROM:stages.index(stage)]:
+            if rows(earlier):
+                groups[earlier] = rows(earlier)
+    groups[stage] = rows(stage)
+    (tests / f"test_{stage}.py").write_text(TEST_FILE.format(stage=stage, groups=groups))
+    return len(groups[stage])
 
 
 TDD_CODER = """You are the implementer for one step of this task: {stage}. Your one job is to make that step's tests pass. You do not write or change tests or cases.
 
-Read TASK.md, then units/{stage}.txt: the guide's section for this step, cut into numbered units. tests/test_{stage}.py is generated from cases/{stage}.txt, one test a case, each case ending with the unit it came from; `python3 -m unittest tests.test_{stage}` runs them by using the step at a terminal. Build {stage}.py and whatever shared modules it needs{first} so that those tests pass, and so that the steps before it still pass theirs ({earlier}).
+Read TASK.md, then units/{stage}.txt: the guide's section for this step, cut into numbered units. tests/test_{stage}.py is generated from the cases files, one test a case, each named for the cases file and line it comes from: this step's own cases (cases/{stage}.txt, each ending with the unit it came from), and the cases of the steps before it, because a later step still does what the earlier ones did. `python3 -m unittest tests.test_{stage}` runs them by using the step at a terminal. Build {stage}.py and whatever shared modules it needs{first} so that those tests pass, and so that the steps before it still pass theirs ({earlier}).
 
-Do not edit anything under tests/, cases/ or units/. If you believe a case is wrong, leave it and add one line to NOTES.md: `{stage} line <n>: <why, and which unit says so>`.
+Do not edit anything under tests/, cases/ or units/. If you believe a case is wrong, leave it and add one line to NOTES.md: `<cases file> line <n>: <why, and which unit says so>`.
 
 Each function or class you write or change gets a docstring saying what it does, and above it a comment saying why it is the way it is:
 
@@ -578,7 +602,7 @@ def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
         unanswered = pb.write_cases(workdir, lambda b, l: session(b, l, use=as_planner), stages,
                                     "units-deps", workers)
     phases["plan_seconds"] = round(time.time() - t); t = time.time()
-    cases = {s: generate_tests(workdir, taskdir, s) for s in stages}
+    cases = {s: generate_tests(workdir, taskdir, s, stages) for s in stages}
     notes = workdir / "NOTES.md"
     verify = {}
 
@@ -619,7 +643,9 @@ def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
             now = (workdir / "cases" / f"{s}.txt").read_text(errors="replace")
             v["cases_changed_by_adjudicator"] = sum(1 for a_, b_ in zip(was.splitlines(), now.splitlines()) if a_ != b_) \
                 + abs(len(was.splitlines()) - len(now.splitlines()))
-            cases[s] = generate_tests(workdir, taskdir, s)
+            cases[s] = generate_tests(workdir, taskdir, s, stages)
+            for later in stages[i + 1:]:      # their carried copy of this step's cases
+                generate_tests(workdir, taskdir, later, stages)
             got, wrong, ok = check(s)
             if not ok and not limits.hit:
                 session(TDD_REWORK.format(stage=s, earlier=earlier, failures=problems()),
