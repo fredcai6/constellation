@@ -466,7 +466,7 @@ def _make(group, i, line, typed, expected):
         answer = got(group)[i]
         said = "nothing: the program had stopped or gave no new prompt" if answer is None else repr(answer)
         self.assertTrue(matches(expected, answer),
-                        f"cases/{{group}}.txt line {{line}} (run as {{STEP}}): typed {{typed!r}}, "
+                        f"cases file {{group}} line {{line}} (run as {{STEP}}): typed {{typed!r}}, "
                         f"expected {{expected!r}}, got {{said}}")
     return test
 
@@ -498,26 +498,36 @@ def generate_tests(workdir, taskdir, stage, stages=None):
     (tests / "__init__.py").touch()
     shutil.copy(taskdir / "tools" / "_repl.py", tests / "_repl.py")
 
-    def rows(s):
-        out, path = [], workdir / "cases" / f"{s}.txt"
-        for n, raw in enumerate(path.read_text(errors="replace").splitlines() if path.exists() else [], 1):
+    def files(s):       # a step's cases: one file a planner's opinion
+        d = workdir / "cases"
+        return sorted(d.glob(f"{s}.txt")) + sorted(d.glob(f"{s}.*.txt"))
+
+    def rows(path):
+        out = []
+        for n, raw in enumerate(path.read_text(errors="replace").splitlines(), 1):
             got = cases_mal.parse(raw)
             if got:
                 out.append((n, got[0][0], got[0][1]))
         return out
     groups = {}
-    if stages and stage in stages and stages.index(stage) > CARRIES_FROM:
+    carry = os.environ.get("BENCH_CARRY", "1") != "0"
+    if carry and stages and stage in stages and stages.index(stage) > CARRIES_FROM:
         for earlier in stages[CARRIES_FROM:stages.index(stage)]:
-            if rows(earlier):
-                groups[earlier] = rows(earlier)
-    groups[stage] = rows(stage)
+            for path in files(earlier):
+                if rows(path):
+                    groups[path.name[:-4].replace(".", "_")] = rows(path)
+    own = 0
+    for path in files(stage):
+        if rows(path):
+            groups[path.name[:-4].replace(".", "_")] = rows(path)
+            own += len(rows(path))
     (tests / f"test_{stage}.py").write_text(TEST_FILE.format(stage=stage, groups=groups))
-    return len(groups[stage])
+    return own
 
 
 TDD_CODER = """You are the implementer for one step of this task: {stage}. Your one job is to make that step's tests pass. You do not write or change tests or cases.
 
-Read TASK.md, then units/{stage}.txt: the guide's section for this step, cut into numbered units. tests/test_{stage}.py is generated from the cases files, one test a case, each named for the cases file and line it comes from: this step's own cases (cases/{stage}.txt, each ending with the unit it came from), and the cases of the steps before it, because a later step still does what the earlier ones did. `python3 -m unittest tests.test_{stage}` runs them by using the step at a terminal. Build {stage}.py and whatever shared modules it needs{first} so that those tests pass, and so that the steps before it still pass theirs ({earlier}).
+Read TASK.md, then units/{stage}.txt: the guide's section for this step, cut into numbered units. tests/test_{stage}.py is generated from the cases files, one test a case, each named for the cases file and line it comes from: this step's own cases (cases/{stage}.txt, and cases/{stage}.b.txt and so on where more than one planner wrote a list; each case ends with the unit it came from), and the cases of the steps before it, because a later step still does what the earlier ones did. `python3 -m unittest tests.test_{stage}` runs them by using the step at a terminal. Build {stage}.py and whatever shared modules it needs{first} so that those tests pass, and so that the steps before it still pass theirs ({earlier}).
 
 Do not edit anything under tests/, cases/ or units/. If you believe a case is wrong, leave it and add one line to NOTES.md: `<cases file> line <n>: <why, and which unit says so>`.
 
@@ -656,6 +666,7 @@ def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
     phases["code_seconds"] = round(time.time() - t)
     regress = {s: own_tests(workdir, s) for s in stages if cases[s]}
     return {"work": workdir, "cases": cases, "cases_from": given, "adjudicator": strong,
+            "carried": os.environ.get("BENCH_CARRY", "1") != "0",
             "planner_model": as_planner or model, "implementer_model": as_coder or model,
             "unanswered_units": unanswered, "own_tests": verify, **phases,
             "own_tests_at_end": {s: {k: v[k] for k in ("ran", "failed", "ok")} for s, v in regress.items()}}
