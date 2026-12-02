@@ -425,7 +425,201 @@ def run_staged(task, taskdir, src, workdir, model, limits, rundir):
             "own_tests_at_end": {s: {k: v[k] for k in ("ran", "failed", "ok")} for s, v in regress.items()}}
 
 
-ARMS = {"plain": run_plain, "engine": run_engine, "staged": run_staged}
+TEST_FILE = '''"""Tests for {stage}, generated from cases/{stage}.txt: one test a case.
+
+Do not edit: change the case, and this file is written again. Each test is
+named for its case's line in the cases file. The whole file is typed into one
+session of the step, in order, and each test checks the answer to its own line.
+"""
+import unittest
+
+from tests._repl import answers, matches
+
+STEP = "{stage}"
+CASES = {cases!r}     # (line in the cases file, what is typed, what is printed back)
+_got = None
+
+
+def got():
+    global _got
+    if _got is None:
+        _got = answers(STEP, [typed for _, typed, _ in CASES])
+    return _got
+
+
+class Cases(unittest.TestCase):
+    pass
+
+
+def _make(i, line, typed, expected):
+    def test(self):
+        answer = got()[i]
+        said = "nothing: the program had stopped or gave no new prompt" if answer is None else repr(answer)
+        self.assertTrue(matches(expected, answer),
+                        f"cases/{{STEP}}.txt line {{line}}: typed {{typed!r}}, expected {{expected!r}}, got {{said}}")
+    return test
+
+
+for _i, (_line, _typed, _expected) in enumerate(CASES):
+    setattr(Cases, f"test_line_{{_line:03d}}", _make(_i, _line, _typed, _expected))
+'''
+
+
+def generate_tests(workdir, taskdir, stage):
+    """Write tests/test_<stage>.py from cases/<stage>.txt. A case is uniform
+    enough here that turning it into a test needs no model: the list is the
+    planner's, the test is this script's, so the two cannot drift apart."""
+    from bench import cases_mal
+    tests = workdir / "tests"
+    tests.mkdir(exist_ok=True)
+    (tests / "__init__.py").touch()
+    shutil.copy(taskdir / "tools" / "_repl.py", tests / "_repl.py")
+    rows, path = [], workdir / "cases" / f"{stage}.txt"
+    for n, raw in enumerate(path.read_text(errors="replace").splitlines() if path.exists() else [], 1):
+        got = cases_mal.parse(raw)
+        if got:
+            rows.append((n, got[0][0], got[0][1]))
+    (tests / f"test_{stage}.py").write_text(TEST_FILE.format(stage=stage, cases=rows))
+    return len(rows)
+
+
+TDD_CODER = """You are the implementer for one step of this task: {stage}. Your one job is to make that step's tests pass. You do not write or change tests or cases.
+
+Read TASK.md, then units/{stage}.txt: the guide's section for this step, cut into numbered units. tests/test_{stage}.py is generated from cases/{stage}.txt, one test a case, each case ending with the unit it came from; `python3 -m unittest tests.test_{stage}` runs them by using the step at a terminal. Build {stage}.py and whatever shared modules it needs{first} so that those tests pass, and so that the steps before it still pass theirs ({earlier}).
+
+Do not edit anything under tests/, cases/ or units/. If you believe a case is wrong, leave it and add one line to NOTES.md: `{stage} line <n>: <why, and which unit says so>`.
+
+Each function or class you write or change gets a docstring saying what it does, and above it a comment saying why it is the way it is:
+
+    # [short-slug-naming-its-purpose]
+    # Rationale: why it is built this way.
+    # Rejected: an alternative you weighed and why it loses. Only where there was one.
+    # Limit: what it knowingly does not handle. Only where there is one.
+
+A slug is used once in the whole tree: a function copied into a new file gets a new slug. Write these while you make the choice, in the code's own terms.
+
+Your turn ends when this step's tests pass, or when you can get no further. Your last message says which, and lists any tests still failing."""
+
+TDD_REWORK = """You are the implementer for one step of this task: {stage}. An earlier session built it and it is not yet right. Your one job is to make its tests pass. You do not write or change tests or cases.
+
+What is wrong, from running it:
+
+{failures}
+
+Read tests/test_{stage}.py's failing cases, cases/{stage}.txt and units/{stage}.txt, fix the code, and run this step's tests and the earlier steps' ({earlier}) before you stop. Do not edit anything under tests/, cases/ or units/; a case you believe is wrong gets one line in NOTES.md: `{stage} line <n>: <why, and which unit says so>`. Keep each docstring and each `# [slug]` / `# Rationale:` / `# Rejected:` / `# Limit:` comment true to the code as you leave it.
+
+Your turn ends when this step's tests pass, or when you can get no further."""
+
+TDD_ADJUDICATE = """You are the adjudicator for one step of this task: {stage}. Your one job is to rule on the cases in dispute. You write no code and no tests.
+
+A planner wrote cases/{stage}.txt from the numbered units in units/{stage}.txt; each case ends with the unit it came from. An implementer built the step to those cases. These are in dispute, because the implementer says the case is wrong or because the built step still fails it:
+
+{disputes}
+
+For each one, read the unit it cites (and any other unit that bears on it) and rule from the source alone, never from what the code happens to do:
+
+- The case is wrong: correct that line in cases/{stage}.txt so it says what the source says. Where the source supports no expectation at all for that input, delete the line. Where two lines type the same thing and expect different answers, keep the one the source supports.
+- The case is right: leave it.
+
+Change no other line. Then add one line per ruling to ADJUDICATION.md: `{stage} line <n>: case wrong | case right -- <the reason, and the unit that settles it>`.
+
+Your turn ends when every disputed case has a ruling."""
+
+
+def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
+    """Decompose, develop, verify, each by the cheapest thing that can do it.
+
+    A planner writes each step's cases from the guide cut into units, with
+    what a later step stands on marked by a script. Tests are generated from
+    the cases by a script. One implementer a step builds to them. This
+    harness runs the tests and uses the step at a terminal between sessions;
+    a step that is not right goes back once. What is still in dispute then --
+    cases the implementer says are wrong, cases still failing -- goes to an
+    adjudicator on a stronger model, which rules from the source and may
+    correct the cases; the tests are generated again and the step goes back
+    once more. So the strong model is asked only where the weak ones disagree
+    with the list or cannot meet it."""
+    from bench import planner as pb
+    prepare(task, taskdir, src, workdir)
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    strong = os.environ.get("BENCH_ADJUDICATOR", "")
+    workers = int(os.environ.get("WS_JOB_CORES", "3"))
+
+    def session(brief, log, use=None):
+        if limits.hit:
+            return
+        m = use or model
+        cmd = ([codex_wrapper(workdir, nested=False), m, brief] if limits.agent == "codex" else
+               ["claude", "-p", brief, "--model", m, *TOOLS, "--append-system-prompt",
+                harness.HEADLESS, "--setting-sources", "project", "--strict-mcp-config"])
+        limits.run(cmd, workdir, env, rundir / log)
+
+    stages, phases, t = task["stages"], {}, time.time()
+    given = os.environ.get("BENCH_CASES_FROM")
+    if given:
+        shutil.copytree(given, workdir / "cases")
+        shutil.copytree(pathlib.Path(given).parent / "units", workdir / "units")
+        (workdir / "guide.md").unlink()
+        unanswered = {}
+    else:
+        unanswered = pb.write_cases(workdir, session, stages, "units-deps", workers)
+    phases["plan_seconds"] = round(time.time() - t); t = time.time()
+    cases = {s: generate_tests(workdir, taskdir, s) for s in stages}
+    notes = workdir / "NOTES.md"
+    verify = {}
+
+    def check(s):
+        got, wrong = own_tests(workdir, s), smoke(workdir, s)
+        return got, wrong, (wrong == "" and got["ok"])
+
+    def said(s, since):
+        lines = notes.read_text(errors="replace").splitlines() if notes.exists() else []
+        return [l for l in lines[since:] if l.strip() and s in l]
+
+    for i, s in enumerate(stages):
+        if not cases[s]:
+            verify[s] = {"note": "the planner wrote no cases"}
+            continue
+        earlier = ", ".join(f"tests.test_{e}" for e in stages[:i]) or "none yet"
+        first = ", and the executable ./run TASK.md specifies" if i == 0 else ""
+        before = len(notes.read_text(errors="replace").splitlines()) if notes.exists() else 0
+        session(TDD_CODER.format(stage=s, earlier=earlier, first=first), f"session-code-{s}.log")
+        got, wrong, ok = check(s)
+        v = verify[s] = {"first": {k: got[k] for k in ("ran", "failed", "ok")}, "smoke_first": wrong}
+
+        def problems():
+            return "\n\n".join(x for x in (SMOKE_FAILED.format(stage=s, what=wrong) if wrong else "",
+                                           got["tail"] if not got["ok"] else "") if x)
+        if not ok and not limits.hit:
+            session(TDD_REWORK.format(stage=s, earlier=earlier, failures=problems()), f"session-rework-{s}.log")
+            got, wrong, ok = check(s)
+            v["after_rework"] = {k: got[k] for k in ("ran", "failed", "ok")}
+        disputed = said(s, before)
+        v["disputed_by_implementer"] = len(disputed)
+        if strong and (disputed or not got["ok"]) and not limits.hit:
+            disputes = "\n".join(["Implementer's notes:"] + (disputed or ["(none)"])
+                                 + ["", "Cases still failing:", got["tail"] if not got["ok"] else "(none)"])
+            was = (workdir / "cases" / f"{s}.txt").read_text(errors="replace")
+            session(TDD_ADJUDICATE.format(stage=s, disputes=disputes), f"session-adjudicate-{s}.log", use=strong)
+            now = (workdir / "cases" / f"{s}.txt").read_text(errors="replace")
+            v["cases_changed_by_adjudicator"] = sum(1 for a_, b_ in zip(was.splitlines(), now.splitlines()) if a_ != b_) \
+                + abs(len(was.splitlines()) - len(now.splitlines()))
+            cases[s] = generate_tests(workdir, taskdir, s)
+            got, wrong, ok = check(s)
+            if not ok and not limits.hit:
+                session(TDD_REWORK.format(stage=s, earlier=earlier, failures=problems()),
+                        f"session-rework2-{s}.log")
+                got, wrong, ok = check(s)
+            v["after_adjudication"] = {k: got[k] for k in ("ran", "failed", "ok")}
+        v["smoke_last"] = wrong
+    phases["code_seconds"] = round(time.time() - t)
+    regress = {s: own_tests(workdir, s) for s in stages if cases[s]}
+    return {"work": workdir, "cases": cases, "cases_from": given, "adjudicator": strong,
+            "unanswered_units": unanswered, "own_tests": verify, **phases,
+            "own_tests_at_end": {s: {k: v[k] for k in ("ran", "failed", "ok")} for s, v in regress.items()}}
+
+
+ARMS = {"plain": run_plain, "engine": run_engine, "staged": run_staged, "tdd": run_tdd}
 
 
 def main():
@@ -496,7 +690,7 @@ def main():
     rec["with_deferred_passing"] = sum(s.get("with_deferred_passing", 0) for s in stages)
     rec["with_deferred_total"] = sum(task.get("stage-tests-with-deferred", []))
     rec["trace"] = {**tracemod.trace(rundir / "work"), "map": tracemod.map_report(rundir / "work", ROOT)}
-    if a.task == "mal" and rec["arm"] in ("engine", "staged"):
+    if a.task == "mal" and rec["arm"] in ("engine", "staged", "tdd"):
         rec["cover"] = cover_mal.cover(rundir, src, task["stages"])
     json.dump(rec, open(rundir / "record.json", "w"), indent=1)
     brief = {k: rec.get(k) for k in (

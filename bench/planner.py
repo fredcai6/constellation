@@ -175,6 +175,76 @@ def stood_on(secs, stages):
     return out, off
 
 
+def write_cases(workdir, session, stages, variant, workers=3):
+    """Carry out one planner procedure in `workdir` (which holds guide.md), through
+    `session(brief, log)`; leaves cases/<step>.txt and, for the unit procedures,
+    units/<step>.txt. Returns what the unit bookkeeping found."""
+    (workdir / "cases").mkdir()
+    secs = sections((workdir / "guide.md").read_text(), stages)
+    unanswered = {}
+    if variant == "whole":
+        session(WHOLE, "session-planner.log")
+    else:
+        (workdir / "guide").mkdir()
+        (workdir / "guide" / "intro.md").write_text(secs["intro"][1] + "\n")
+        (workdir / "units").mkdir()
+        cut = {}
+        needs, off = stood_on(secs, stages)
+        deps = variant == "units-deps"
+        for s in stages:
+            first, text = secs[s]
+            (workdir / "guide" / f"{s}.md").write_text(text + "\n")
+            cut[s] = units(first, text)
+            def head(i, lo, hi, body):
+                note = ""
+                if deps and lo in off[s]:
+                    used = sorted({f"`{n}` is used by {', '.join(u)}" for n, u in needs[s].items()
+                                   if re.search(r"`" + re.escape(n) + r"`", body)})
+                    note = (" -- may be put off, BUT REQUIRED HERE: " + "; ".join(used)) if used \
+                        else " -- may be put off"
+                return f"U{i:02d} [guide.md lines {lo}-{hi}]{note}\n{body}\n\n"
+            (workdir / "units" / f"{s}.txt").write_text(
+                "".join(head(i, lo, hi, body) for i, (lo, hi, body) in enumerate(cut[s], 1)))
+        if variant == "per-step":
+            shutil.rmtree(workdir / "units")
+            (workdir / "guide.md").unlink()
+        else:
+            shutil.rmtree(workdir / "guide")
+            (workdir / "guide.md").unlink()
+        brief = PER_STEP if variant == "per-step" else UNITS
+        if variant == "units-deps":
+            brief = UNITS.replace("Every unit number must appear in the file, as a case or as a `none` line.",
+                "Every unit number must appear in the file, as a case or as a `none` line. Some unit headings "
+                "say `may be put off`: the guide lets a builder leave that behaviour for later. Where such a "
+                "heading goes on to say `BUT REQUIRED HERE`, a later step is built on that behaviour, so it "
+                "counts in this step and its unit gets cases, never `none`. A unit that only says `may be put "
+                "off` still gets cases where you can write them.")
+        with_units = variant in ("units", "units-edges", "units-deps")
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(lambda s: session(brief.format(stage=s), f"session-{s}.log"), stages))
+        if with_units:
+            def missing(s):
+                p = workdir / "cases" / f"{s}.txt"
+                seen = set(re.findall(r"\bU(\d\d)\b", p.read_text())) if p.exists() else set()
+                return [f"U{i:02d}" for i in range(1, len(cut[s]) + 1) if f"{i:02d}" not in seen]
+            unanswered = {s: missing(s) for s in stages}
+            again = [s for s in stages if unanswered[s]]
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(lambda s: session(UNITS_AGAIN.format(stage=s, missing=", ".join(unanswered[s])),
+                                                f"session-again-{s}.log"), again))
+            before = {s: len(cases_mal.parse((workdir / "cases" / f"{s}.txt").read_text()))
+                      if (workdir / "cases" / f"{s}.txt").exists() else 0 for s in stages}
+            if variant == "units-edges":
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    list(pool.map(lambda s: session(EDGES.format(stage=s), f"session-edges-{s}.log"), stages))
+            unanswered = {"cases_before_edges": before,
+                          "first_pass": {s: len(v) for s, v in unanswered.items()},
+                          "after_second": {s: len(missing(s)) for s in stages},
+                          "units": {s: len(cut[s]) for s in stages}}
+
+    return unanswered
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--variant", required=True, choices=["whole", "per-step", "units", "units-edges", "units-deps"])
@@ -209,69 +279,7 @@ def main():
                 benchrun.harness.HEADLESS, "--setting-sources", "project", "--strict-mcp-config"])
         limits.run(cmd, workdir, env, rundir / log)
 
-    (workdir / "cases").mkdir()
-    secs = sections((workdir / "guide.md").read_text(), stages)
-    unanswered = {}
-    if a.variant == "whole":
-        session(WHOLE, "session-planner.log")
-    else:
-        (workdir / "guide").mkdir()
-        (workdir / "guide" / "intro.md").write_text(secs["intro"][1] + "\n")
-        (workdir / "units").mkdir()
-        cut = {}
-        needs, off = stood_on(secs, stages)
-        deps = a.variant == "units-deps"
-        for s in stages:
-            first, text = secs[s]
-            (workdir / "guide" / f"{s}.md").write_text(text + "\n")
-            cut[s] = units(first, text)
-            def head(i, lo, hi, body):
-                note = ""
-                if deps and lo in off[s]:
-                    used = sorted({f"`{n}` is used by {', '.join(u)}" for n, u in needs[s].items()
-                                   if re.search(r"`" + re.escape(n) + r"`", body)})
-                    note = (" -- may be put off, BUT REQUIRED HERE: " + "; ".join(used)) if used \
-                        else " -- may be put off"
-                return f"U{i:02d} [guide.md lines {lo}-{hi}]{note}\n{body}\n\n"
-            (workdir / "units" / f"{s}.txt").write_text(
-                "".join(head(i, lo, hi, body) for i, (lo, hi, body) in enumerate(cut[s], 1)))
-        if a.variant == "per-step":
-            shutil.rmtree(workdir / "units")
-            (workdir / "guide.md").unlink()
-        else:
-            shutil.rmtree(workdir / "guide")
-            (workdir / "guide.md").unlink()
-        brief = PER_STEP if a.variant == "per-step" else UNITS
-        if a.variant == "units-deps":
-            brief = UNITS.replace("Every unit number must appear in the file, as a case or as a `none` line.",
-                "Every unit number must appear in the file, as a case or as a `none` line. Some unit headings "
-                "say `may be put off`: the guide lets a builder leave that behaviour for later. Where such a "
-                "heading goes on to say `BUT REQUIRED HERE`, a later step is built on that behaviour, so it "
-                "counts in this step and its unit gets cases, never `none`. A unit that only says `may be put "
-                "off` still gets cases where you can write them.")
-        with_units = a.variant in ("units", "units-edges", "units-deps")
-        workers = int(os.environ.get("WS_JOB_CORES", "3"))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(lambda s: session(brief.format(stage=s), f"session-{s}.log"), stages))
-        if with_units:
-            def missing(s):
-                p = workdir / "cases" / f"{s}.txt"
-                seen = set(re.findall(r"\bU(\d\d)\b", p.read_text())) if p.exists() else set()
-                return [f"U{i:02d}" for i in range(1, len(cut[s]) + 1) if f"{i:02d}" not in seen]
-            unanswered = {s: missing(s) for s in stages}
-            again = [s for s in stages if unanswered[s]]
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                list(pool.map(lambda s: session(UNITS_AGAIN.format(stage=s, missing=", ".join(unanswered[s])),
-                                                f"session-again-{s}.log"), again))
-            before = {s: len(cases_mal.parse((workdir / "cases" / f"{s}.txt").read_text()))
-                      if (workdir / "cases" / f"{s}.txt").exists() else 0 for s in stages}
-            if a.variant == "units-edges":
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    list(pool.map(lambda s: session(EDGES.format(stage=s), f"session-edges-{s}.log"), stages))
-            unanswered = {"cases_before_edges": before,
-                          "first_pass": {s: len(v) for s, v in unanswered.items()},
-                          "after_second": {s: len(missing(s)) for s in stages},
-                          "units": {s: len(cut[s]) for s in stages}}
+    unanswered = write_cases(workdir, session, stages, a.variant, int(os.environ.get("WS_JOB_CORES", "3")))
 
     wall = (datetime.datetime.now().astimezone() - started).total_seconds()
     shutil.copytree(workdir / "cases", rundir / "work" / "cases")
