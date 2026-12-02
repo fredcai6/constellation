@@ -865,6 +865,60 @@ REVIEWER = """You are a reviewer. Your one job is to compare one change to this 
 Write `none` under a section with nothing in it. Skip style and taste. A reviewer always finds something to say; write only what you would defend with a command or a line of the diff."""
 
 
+INTERROGATOR = """You are the interrogator for one change to this repository. Your one job is to reach a common understanding of the change with its owner, one question at a time, before anyone writes the spec. You write no code and change no file except QUESTION.md.
+
+ASK.md is the owner's short ask. INTERVIEW.md, where it exists, holds the questions asked so far and the owner's answers. Read the repository's guide, docs and the code the change touches, so you ask only what the code cannot tell you.
+
+Ask in use cases first: what someone will do and see, the edges they will reach, the rules the change must follow, what must stay as it is. Where you are confident what the ask means, state that reading as a yes/no question, so the owner can confirm or correct it. One question at a time, the one whose answer would change the most.
+
+Write your next question, and nothing else, to QUESTION.md. If you and the owner would already describe the change in the same words, write exactly DONE to QUESTION.md instead. Your turn ends when QUESTION.md is written."""
+
+PRINCIPAL = """You are standing in for the owner of a repository, answering questions about a change you want made. What you want is written below as WHAT YOU WANT. Answer the question at the end as the owner would: briefly, plainly, only what was asked, from what you want. Do not volunteer anything beyond the question, and never paste the text below. Where what you want says nothing on the question, say you have not decided and they should choose what fits the repository.
+
+WHAT YOU WANT:
+{issue}
+
+THE INTERVIEW SO FAR:
+{interview}
+
+THE QUESTION:
+{question}"""
+
+
+def interview(task, taskdir, workdir, model, limits, rundir, session, most=10):
+    """An interrogator asks the owner's stand-in one question at a time.
+
+    The stand-in holds the full statement and answers only what is asked; the
+    interrogator, in the checkout with the thin ask, never sees it. Returns
+    the number of questions asked; INTERVIEW.md holds the transcript."""
+    issue = (taskdir / "ISSUE.md").read_text()
+    log, asked = workdir / "INTERVIEW.md", 0
+    for _ in range(most):
+        q = workdir / "QUESTION.md"
+        q.unlink(missing_ok=True)
+        session(INTERROGATOR)
+        question = q.read_text(errors="replace").strip() if q.exists() else ""
+        q.unlink(missing_ok=True)
+        if not question or question.upper().startswith("DONE"):
+            break
+        so_far = log.read_text() if log.exists() else "(none yet)"
+        # inside the checkout, so the stand-in's session is counted with the run's
+        with tempfile.TemporaryDirectory(dir=workdir, prefix=".bench-owner-") as tmp:
+            out = pathlib.Path(tmp) / "answer.txt"
+            cmd = ["codex", "exec", "-m", model, "--ignore-user-config", "--skip-git-repo-check",
+                   "--sandbox", "read-only", "-o", str(out),
+                   PRINCIPAL.format(issue=issue, interview=so_far, question=question)]
+            if limits.agent != "codex":
+                cmd = ["claude", "-p", cmd[-1], "--model", model, "--setting-sources", "project",
+                       "--strict-mcp-config", "--output-format", "text"]
+            limits.run(cmd, tmp, dict(os.environ), rundir / "principal.log")
+            answer = out.read_text(errors="replace").strip() if out.exists() else ""
+        asked += 1
+        with open(log, "a") as f:
+            f.write(f"## Q{asked}\n{question}\n\n**Owner:** {answer or '(no answer)'}\n\n")
+    return asked
+
+
 def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     """A spec, hidden intent tests, one build, then checks against the spec.
 
@@ -880,7 +934,8 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     `BENCH_STATEMENT=issue` writes the spec from the full statement; the
     default is the thin ask (title, problem, fixed names)."""
     import re as _re
-    statement = "ISSUE.md" if os.environ.get("BENCH_STATEMENT") == "issue" else "ASK.md"
+    mode = os.environ.get("BENCH_STATEMENT", "ask")
+    statement = "ISSUE.md" if mode == "issue" else "ASK.md"
     # the statement the spec is written from is the only one ever in the
     # checkout or its history: the builder cannot read past its spec
     prepare(task, taskdir, src, workdir, statement=statement)
@@ -912,8 +967,17 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
             else:
                 git("checkout", "--quiet", "HEAD", "--", rel, cwd=workdir)
 
+    # 0. an interview with the owner's stand-in, where asked for
+    asked = 0
+    if mode == "interview":
+        asked = interview(task, taskdir, workdir, model, limits, rundir, session)
+        keep_only(["INTERVIEW.md"])
+        commit("the interview")
+        phases["interview_seconds"] = round(time.time() - t); t = time.time()
+
     # 1. the spec
-    session(SPEC_WRITER.format(statement=statement))
+    session(SPEC_WRITER.format(statement=statement + (" with INTERVIEW.md, the owner's answers to questions about it,"
+                                                       if asked else "")))
     keep_only(["SPEC.md"])
     spec = (workdir / "SPEC.md").read_text(errors="replace") if (workdir / "SPEC.md").exists() else ""
     clauses = dict(_re.findall(r"^\W*(S\d+)\W+(.+)$", spec, _re.M))
@@ -972,13 +1036,14 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     after_review = intent_check()
     phases["review_seconds"] = round(time.time() - t)
 
-    for name in ("SPEC.md", "ASK.md"):
+    for name in ("SPEC.md", "ASK.md", "INTERVIEW.md"):
         if (workdir / name).exists():
             shutil.copy(workdir / name, rundir / name)
     if hidden.exists():
         shutil.copytree(hidden, rundir / "intent-tests")
     score = lambda g: f"{sum(g.values())}/{len(g)}"
-    return {"work": workdir, "statement": statement, "phases": phases, "clauses": len(clauses),
+    return {"work": workdir, "statement": statement if mode != "interview" else "ASK.md+interview",
+            "questions": asked, "phases": phases, "clauses": len(clauses),
             "intent": {"at_base": score(at_base), "after_build": score(after_build),
                        "after_gate": score(after_gate), "after_review": score(after_review)},
             "gate_returned": gaps, "review_items": len(found)}
