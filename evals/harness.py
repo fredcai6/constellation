@@ -64,7 +64,10 @@ def init_checkout(workdir):
     git("config", "user.email", "eval@example.com")
     git("config", "user.name", "eval")
     git("remote", "add", "origin", str(remote))
-    (workdir / ".gitignore").write_text(".agent-work/\n.worktrees/\n")
+    ignore = workdir / ".gitignore"
+    kept = ignore.read_text() if ignore.exists() else ""
+    ignore.write_text(kept + ("" if not kept or kept.endswith("\n") else "\n")
+                      + ".agent-work/\n.worktrees/\n")
     git("add", "-A")
     git("commit", "--quiet", "-m", "initial")
     return remote

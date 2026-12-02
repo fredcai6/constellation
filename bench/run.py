@@ -12,13 +12,23 @@ it cost (wall time, dollars, tokens, tool calls, by role) and what it earned
 (per-stage test counts). The final working directory is kept beside it, so a
 score can be re-derived without running the model again.
 """
-import argparse, datetime, json, os, pathlib, re, shutil, signal, subprocess, time, tomllib
+import argparse, datetime, json, os, pathlib, re, shutil, signal, subprocess, tempfile, time, tomllib
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
+# Tasks drawn from private repositories live outside this public tree; the
+# directory is named by BENCH_TASKS and searched after bench/tasks.
+PRIVATE_TASKS = pathlib.Path(os.environ.get(
+    "BENCH_TASKS", pathlib.Path.home() / "projects" / "scratch" / "constellation-bench" / "tasks"))
+
+
+def task_dir(name):
+    """Where task `name` is defined: bench/tasks, else the private task directory."""
+    here = HERE / "tasks" / name
+    return here if here.exists() else PRIVATE_TASKS / name
 
 from evals import harness
-from bench import cover_mal, measure, score_mal, trace as tracemod
+from bench import cover_mal, measure, score_mal, score_repo, trace as tracemod
 
 SCORERS = {"mal": score_mal.score}
 TOOLS = ["--allowedTools", "Bash", "Read", "Write", "Edit"]
@@ -55,7 +65,10 @@ def git(*a, cwd):
 
 
 def fetch(task, cache):
-    """The task's source at its pinned commit, cloned once into `cache`."""
+    """The task's source at its pinned commit, cloned once into `cache`.
+    A repo task's source is the local repo itself, read at its pinned commits."""
+    if task.get("kind") == "repo":
+        return pathlib.Path(task["repo"])
     src = pathlib.Path(cache) / task["name"]
     if not src.exists():
         git("clone", "--quiet", task["source"], str(src), cwd=cache)
@@ -65,9 +78,18 @@ def fetch(task, cache):
     return src
 
 
-def prepare(task, taskdir, src, workdir, extra=None):
+def prepare(task, taskdir, src, workdir, extra=None, statement="ISSUE.md"):
     """A git checkout holding the statement, with a local bare `origin`."""
     workdir.mkdir(parents=True)
+    if task.get("kind") == "repo":
+        score_repo.snapshot(src, task["base"], workdir)
+        shutil.copy(taskdir / statement, workdir / statement)
+        if statement == "ISSUE.md":
+            (workdir / "TASK.md").write_text(REPO_TASK.format(python=task["python"]))
+        for name, text in (extra or {}).items():
+            (workdir / name).write_text(text)
+        harness.init_checkout(workdir)
+        return
     shutil.copy(taskdir / "TASK.md", workdir / "TASK.md")
     for rel in task["statement"]:
         shutil.copy(src / rel, workdir / pathlib.Path(rel).name)
@@ -82,6 +104,24 @@ def prepare(task, taskdir, src, workdir, extra=None):
         if not (fixtures / pathlib.Path(f).name).exists():
             shutil.copy(src / f, fixtures / pathlib.Path(f).name)
     harness.init_checkout(workdir)
+
+
+REPO_TASK = """# Task
+
+This directory is a checkout of a working repository. ISSUE.md describes a
+change to it: make that change, so the repository does what ISSUE.md asks.
+
+- Read the repository's own agent guide and docs first (AGENTS.md, CLAUDE.md,
+  README, docs/) where it has them, and follow its conventions.
+- The names listed under "Interface the checks use" in ISSUE.md are fixed:
+  use them exactly.
+- Run Python and the tests with `{python}` (for example
+  `{python} -m pytest -q`). Do not install packages.
+- Keep the repository's existing tests passing, and add tests for what you
+  build. Update the docs the change makes stale.
+- The work is graded on the repository as you leave it: commit or not, as
+  you like.
+"""
 
 
 class Limits:
@@ -141,7 +181,22 @@ fi
 """
 
 
-def codex_wrapper(workdir, nested):
+def hidden_from(task):
+    """Directories a repo task's sessions must not see, and what is kept of them.
+
+    The source repo on this machine holds the answer (its later commits, its
+    worktrees), and so do the bench's own records. Each is covered by an empty
+    directory; the repo's virtualenv is put back, since the work's tests run on it."""
+    if task.get("kind") != "repo":
+        return [], []
+    repo = pathlib.Path(task["repo"])
+    hide = [repo, *sorted(repo.parent.glob(repo.name + "-*")), *sorted(repo.parent.glob(repo.name + ".*")),
+            pathlib.Path.home() / "projects" / "scratch" / "constellation-bench"]
+    keep = [d for d in [repo / ".venv"] if d.exists()]
+    return [d for d in hide if d.is_dir()], keep
+
+
+def codex_wrapper(workdir, nested, task=None):
     """Write the wrapper beside the workdir and return its path.
 
     The plain arm uses Codex's own sandbox: the working directory is
@@ -154,20 +209,27 @@ def codex_wrapper(workdir, nested):
     bindir = workdir.parent / f"{workdir.name}-fakebin"
     bindir.mkdir(exist_ok=True)
     codex = 'codex exec -m "$model" $common'
-    if nested:
+    hide, keep = hidden_from(task or {})
+    if hide and not (bindir / "gh").exists():
+        (bindir / "gh").write_text('#!/bin/sh\n[ "$1" = pr ] && [ "$2" = create ] && echo https://example.invalid/pr/1\nexit 0\n')
+        (bindir / "gh").chmod(0o755)
+    if nested or hide:
         home = pathlib.Path.home() / ".codex"
-        own = [workdir, workdir.parent / f"{workdir.name}-remote.git"]
+        own = [d for d in [workdir, workdir.parent / f"{workdir.name}-remote.git"] if d.exists()]
         seen = [bindir, workdir.parent / f"{workdir.name}-engine"]
         outer = ("bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --die-with-parent "
+                 + "".join(f"--tmpfs {d} " for d in hide)
+                 + "".join(f"--ro-bind {d} {d} " for d in keep)
                  + " ".join(f"--bind {d} {d}" for d in [*own, home])
-                 + " " + " ".join(f"--ro-bind {d} {d}" for d in seen)
+                 + " " + " ".join(f"--ro-bind {d} {d}" for d in seen if d.exists())
                  # Codex runs commands in a login shell, which rebuilds PATH, so a
                  # stand-in `gh` ahead on PATH is not found; it is bound over the real one.
                  + (f" --ro-bind {bindir / 'gh'} {shutil.which('gh')}" if shutil.which("gh") else "")
                  # The same login shell finds the installed engine's `spine` first. The
                  # run's own engine copy is bound over the installed one, so every
                  # session in the run uses the engine under test however it calls it.
-                 + (f" --ro-bind {seen[1]} {INSTALLED_ENGINE}" if INSTALLED_ENGINE.exists() else "")
+                 + (f" --ro-bind {seen[1]} {INSTALLED_ENGINE}"
+                    if INSTALLED_ENGINE.exists() and seen[1].exists() else "")
                  + " --unsetenv PYTEST_PLUGINS"
                  + f" -- {codex} --dangerously-bypass-approvals-and-sandbox")
     else:
@@ -187,7 +249,7 @@ def codex_wrapper(workdir, nested):
 def run_plain(task, taskdir, src, workdir, model, limits, rundir):
     prepare(task, taskdir, src, workdir)
     if limits.agent == "codex":
-        cmd = [codex_wrapper(workdir, nested=False), model, PLAIN_BRIEF]
+        cmd = [codex_wrapper(workdir, nested=False, task=task), model, PLAIN_BRIEF]
     else:
         # `--setting-sources project` keeps the user's own skills, memory and
         # instructions out of the control arm: it gets the statement and nothing else.
@@ -196,6 +258,36 @@ def run_plain(task, taskdir, src, workdir, model, limits, rundir):
                "--setting-sources", "project", "--strict-mcp-config"]
     limits.run(cmd, workdir, dict(os.environ), rundir / "sessions.log")
     return {"work": workdir, "conductor_sessions": 1}
+
+
+def repo_palette(src, task, dispatch, model):
+    """A repo task's palette: the repo's own, with the bench's dispatch and models.
+
+    The repo's test and map commands, roots and standing rulings stay as its
+    owner wrote them; only who runs each role changes."""
+    own = subprocess.run(["git", "show", f'{task["base"]}:constellation.toml'], cwd=src,
+                         capture_output=True, text=True).stdout
+    parsed = tomllib.loads(own) if own else {}
+    commands = parsed.get("commands", {})
+    lines = ["[commands]",
+             f'test = {json.dumps(commands.get("test", task["python"] + " -m pytest -q"))}']
+    if "map" in commands:
+        lines.append(f'map = {json.dumps(commands["map"])}')
+    lines += [f"dispatch = {dispatch}", "",
+              "[models]", *(f'{t} = "{model}"' for t in ("light", "standard", "heavy")), "",
+              "[roles]", *(f'{r} = "standard"' for r in
+                           ("planner", "implementer", "excursion", "reviewer", "spec-writer")), ""]
+    # every other table of the repo's palette, verbatim
+    keep, section = [], None
+    for line in own.splitlines():
+        head = line.strip()
+        if head.startswith("[") and not head.startswith("[["):
+            section = head.strip("[]").split(".")[0].strip()
+        if section not in (None, "commands", "models", "roles"):
+            keep.append(line)
+    if "roots" not in parsed:
+        keep += ["[roots]", 'documents = ["TASK.md", "ISSUE.md"]']
+    return "\n".join(lines + keep) + "\n"
 
 
 def journal_size(workdir):
@@ -208,10 +300,13 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
                  if limits.agent == "codex" else "")
     dispatch = json.dumps([agent_cmd, "{runner}", "{brief}"] if agent_cmd
                           else palette["commands"]["dispatch"])
-    toml = (f'[commands]\ntest = "python3 -m pytest -q"\ndispatch = {dispatch}\n\n'
+    python = task.get("python", "python3")
+    toml = (f'[commands]\ntest = "{python} -m pytest -q"\ndispatch = {dispatch}\n\n'
             f'[models]\nlight = "{model}"\nstandard = "{model}"\nheavy = "{model}"\n\n'
             '[roles]\nplanner = "standard"\nimplementer = "standard"\nexcursion = "standard"\n'
             'reviewer = "standard"\nspec-writer = "standard"\n\n[roots]\ndocuments = ["TASK.md"]\n')
+    if task.get("kind") == "repo":
+        toml = repo_palette(src, task, dispatch, model)
     prepare(task, taskdir, src, workdir, extra={"constellation.toml": toml})
     # The run uses its own read-only copy of the engine at HEAD: the checkout
     # can then change under a long run without changing the run, and an agent
@@ -223,7 +318,7 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
     subprocess.run(["chmod", "-R", "a-w", str(engine)], check=True)
     spine = str(engine / "spine")
     if agent_cmd:
-        codex_wrapper(workdir, nested=True)   # after the directories it binds exist
+        codex_wrapper(workdir, nested=True, task=task)   # after the directories it binds exist
     fakebin = workdir.parent / f"{workdir.name}-fakebin"
     fakebin.mkdir(exist_ok=True)
     (fakebin / "gh").write_text('#!/bin/sh\n[ "$1" = pr ] && [ "$2" = create ] && echo https://example.invalid/pr/1\nexit 0\n')
@@ -231,7 +326,7 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
     os.environ["PATH"] = f"{fakebin}:{engine}:{os.environ['PATH']}"
     env = {**os.environ, "CONSTELLATION_SESSION": "bench"}
 
-    subprocess.run([spine, "open", "run-an-issue", "--id", wid, "--title", "Implement mal in Python 3"],
+    subprocess.run([spine, "open", "run-an-issue", "--id", wid, "--title", task.get("title", "Implement mal in Python 3")],
                    cwd=workdir, env=env, check=True, capture_output=True, text=True)
     harness.response_path(workdir, wid).write_text(
         f'issue = "TASK.md"\n\nauthority = """{AUTHORITY}"""\n\n[[questions]]\n'
@@ -247,10 +342,16 @@ def run_engine(task, taskdir, src, workdir, model, limits, rundir, wid="r1", max
         sessions += 1
         limits.run(cmd, harness.run_root(workdir), env, rundir / "sessions.log")
         idle = idle + 1 if journal_size(workdir) == before else 0
+        # a provider's usage cap ends a session at once and says so in the log;
+        # recorded as itself, it is not mistaken for a conductor that stalled
+        capped = "usage limit" in (rundir / "sessions.log").read_text(errors="replace")[-4000:]
         end = ("closed" if archive.exists() else limits.hit or
+               ("the agent's usage limit was reached" if capped else "") or
                ("two conductor sessions in a row recorded nothing" if idle >= 2 else "") or
                ("conductor session cap" if sessions >= max_sessions else ""))
-    trace = subprocess.run([spine, wid, "trace", "--yield"], cwd=harness.run_root(workdir),
+    # a closed run's worktree is gone, and its journal is read from the checkout
+    trace = subprocess.run([spine, wid, "trace", "--yield"],
+                           cwd=workdir if archive.exists() else harness.run_root(workdir),
                            capture_output=True, text=True, env=env)
     (rundir / "spine-trace.txt").write_text(trace.stdout + trace.stderr)
     # a closed run's worktree is gone and its work is on the run's branch; an
@@ -680,7 +781,176 @@ def run_tdd(task, taskdir, src, workdir, model, limits, rundir):
             "own_tests_at_end": {s: {k: v[k] for k in ("ran", "failed", "ok")} for s, v in regress.items()}}
 
 
-ARMS = {"plain": run_plain, "engine": run_engine, "staged": run_staged, "tdd": run_tdd}
+
+SPEC_WRITER = """You are the spec-writer for one change to this repository. Your one job is to write SPEC.md: what the change must do, precisely enough that a builder who reads only SPEC.md builds the right thing and a tester who reads only SPEC.md can check it. You write no code and no tests, and you change no file but SPEC.md.
+
+{statement} says what is wanted. Read it, then read the repository: its agent guide and docs (AGENTS.md, CLAUDE.md, README, docs/) and the code the change touches, so the spec is written in the repository's own terms and fits how it already works.
+
+SPEC.md has these sections:
+1. Problem: why the change is needed, in two to five sentences.
+2. Clauses: every behaviour the change must have, one numbered clause each (S1, S2, ...). A clause is one checkable statement: given this, doing that, this is what happens. Cover the ordinary path, the edges a user will reach (nothing, empty, too much, a mistake), and what must stay as it is. Where you choose a rule the statement leaves open, say so in the clause with "(our choice)".
+3. Out of scope: what this change does not do.
+4. Interface: copy the statement's "Interface the checks use" section exactly. Those names are fixed.
+5. Docs: which of the repository's docs the change makes stale.
+
+Size it to the change: as many clauses as the behaviour needs and no more. Do not say how to build it beyond the interface. Your turn ends when SPEC.md is written."""
+
+INTENT_WRITER = """You are a test writer. Your one job is to write tests that check this repository does what SPEC.md says, before anyone builds it. You write no code outside tests/intent/, you change no other file, and you do not commit.
+
+Write tests/intent/test_intent.py (more files under tests/intent/ if it grows). One test or more per clause of SPEC.md, named `test_S<n>_<what>` after the clause it checks, with a docstring quoting the clause. Call only what SPEC.md's Interface section names, or the repository's existing public entry points: the builder chooses everything else. Test the behaviour the clause states, through the plainest real use you can, not one particular way of building it.
+
+Run them with `{python} -m pytest -q tests/intent`. Nearly all should fail now, since nothing is built yet; a test that passes now checks something already true, so make sure that is what its clause means. Your turn ends when every clause has its tests."""
+
+BUILDER = """You are the implementer of one change to this repository. SPEC.md says what the change must do: build exactly that. A behaviour SPEC.md does not ask for is not yours to add; a clause it states is not yours to skip.
+
+- Read the repository's agent guide and docs first and follow its conventions.
+- Build each clause in the ordinary way such a thing is built in this repository.
+- Write tests of your own for the way you built it as you go, and keep them with the repository's other tests.
+- Each new definition gets a docstring saying what it does and why it is built this way; say a known limit where there is one.
+- Bring the docs SPEC.md lists up to date.
+- Run the whole test suite with `{python} -m pytest -q` before you finish. A test that passed before your change and fails now is yours to fix.
+- Do not commit.
+
+Your turn ends when every clause is built and the whole suite passes. Your last message lists any clause you could not build and why."""
+
+BUILDER_AGAIN = """You are the implementer of one change to this repository. SPEC.md says what the change must do. Your change is in the working tree. An independent check of it against SPEC.md found the problems below. Fix the work so these hold, then run the whole suite with `{python} -m pytest -q`. Do not commit.
+
+Where you are sure the work already does what a clause says and the check misread it, leave it, and add one line to NOTES.md naming the clause and why.
+
+{problems}
+
+Your turn ends when each problem is fixed or has its line in NOTES.md."""
+
+REVIEWER = """You are a reviewer. Your one job is to compare one change to this repository against SPEC.md, in both directions. You change no file except REVIEW.md, and you do not commit.
+
+`git diff` and `git status` show the change; read it whole. Then write REVIEW.md with three sections:
+1. Missing: each clause of SPEC.md the change does not do, or does wrongly. Give the clause number and what you ran or read that shows it.
+2. Beyond the spec: each behaviour, option, mode or rewrite the change adds that SPEC.md does not ask for. Leave out tests, docstrings and docs, which are expected.
+3. Defects: anything that would break in real use.
+Write `none` under a section with nothing in it. Skip style and taste. A reviewer always finds something to say; write only what you would defend with a command or a line of the diff."""
+
+
+def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
+    """A spec, hidden intent tests, one build, then checks against the spec.
+
+    A spec-writer turns the statement into numbered clauses. A test writer
+    writes intent tests from the spec alone, before anything is built; they
+    are moved out of the builder's reach, because a weak builder shown its
+    checks treats them as the whole job. The builder builds from the spec and
+    tests its own route. The harness then runs the intent tests and hands back
+    the clauses they found unmet, never the tests. A reviewer compares the
+    change with the spec both ways, missing and beyond it, and the builder
+    gets one round on what the review found.
+
+    `BENCH_STATEMENT=issue` writes the spec from the full statement; the
+    default is the thin ask (title, problem, fixed names)."""
+    import re as _re
+    statement = "ISSUE.md" if os.environ.get("BENCH_STATEMENT") == "issue" else "ASK.md"
+    # the statement the spec is written from is the only one ever in the
+    # checkout or its history: the builder cannot read past its spec
+    prepare(task, taskdir, src, workdir, statement=statement)
+    (workdir / "TASK.md").unlink(missing_ok=True)
+    py = task["python"]
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTEST_PLUGINS")}
+    phases, t = {}, time.time()
+
+    def session(brief, log="sessions.log"):
+        if limits.hit:
+            return
+        cmd = ([codex_wrapper(workdir, nested=False, task=task), model, brief] if limits.agent == "codex"
+               else ["claude", "-p", brief, "--model", model, *TOOLS, "--append-system-prompt",
+                     harness.HEADLESS, "--setting-sources", "project", "--strict-mcp-config"])
+        limits.run(cmd, workdir, env, rundir / log)
+
+    def commit(message):
+        git("add", "-A", cwd=workdir)
+        git("commit", "--quiet", "--allow-empty", "-m", message, cwd=workdir)
+
+    def keep_only(paths):
+        """Undo every change a session made outside `paths`."""
+        for line in git("status", "--porcelain", "--untracked-files=all", cwd=workdir).splitlines():
+            rel = line[3:].split(" -> ")[-1]
+            if any(rel == p or rel.startswith(p.rstrip("/") + "/") for p in paths):
+                continue
+            if line.startswith("??"):
+                (workdir / rel).unlink(missing_ok=True)
+            else:
+                git("checkout", "--quiet", "HEAD", "--", rel, cwd=workdir)
+
+    # 1. the spec
+    session(SPEC_WRITER.format(statement=statement))
+    keep_only(["SPEC.md"])
+    spec = (workdir / "SPEC.md").read_text(errors="replace") if (workdir / "SPEC.md").exists() else ""
+    clauses = dict(_re.findall(r"^\W*(S\d+)\W+(.+)$", spec, _re.M))
+    commit("the spec")
+    phases["spec_seconds"] = round(time.time() - t); t = time.time()
+
+    # 2. intent tests, written now and then taken out of the builder's reach
+    session(INTENT_WRITER.format(python=py))
+    keep_only(["tests/intent"])
+    hidden = workdir.parent / f"{workdir.name}-intent"
+    if (workdir / "tests" / "intent").exists():
+        shutil.move(str(workdir / "tests" / "intent"), str(hidden))
+    phases["intent_seconds"] = round(time.time() - t); t = time.time()
+
+    def intent_check():
+        """Each intent test's outcome on the work as it stands: id -> passed."""
+        if not hidden.exists():
+            return {}
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = pathlib.Path(tmp) / "w"
+            shutil.copytree(workdir, tree, symlinks=True, ignore=score_repo.SKIP)
+            shutil.copytree(hidden, tree / "tests" / "intent")
+            got, _ = score_repo.pytest(task, tree, ["tests/intent"])
+        return got
+
+    def unmet(got):
+        ids = sorted({m.group(1) for tid, ok in got.items() if not ok
+                      for m in [_re.search(r"test_(S\d+)", tid)] if m})
+        return [f"- {c}: {clauses.get(c, '(clause not found in SPEC.md)')}" for c in ids]
+
+    at_base = intent_check()
+
+    # 3. the build
+    session(BUILDER.format(python=py))
+    commit("the build")
+    phases["build_seconds"] = round(time.time() - t); t = time.time()
+
+    # 4. the intent gate: the clauses unmet go back, never the tests
+    after_build = intent_check()
+    gaps = unmet(after_build)
+    if gaps:
+        session(BUILDER_AGAIN.format(python=py, problems="These clauses of SPEC.md are not met:\n" + "\n".join(gaps)))
+    commit("after the intent gate")
+    after_gate = intent_check()
+    phases["gate_seconds"] = round(time.time() - t); t = time.time()
+
+    # 5. the review, both ways, and one round on what it found
+    session(REVIEWER)
+    keep_only_review = (workdir / "REVIEW.md").read_text(errors="replace") if (workdir / "REVIEW.md").exists() else ""
+    keep_only([])   # a reviewer changes nothing
+    (rundir / "REVIEW.md").write_text(keep_only_review)
+    found = [l for l in keep_only_review.splitlines() if l.strip() and l.strip().lower() not in ("none", "- none")
+             and not l.lstrip().startswith("#") and not _re.match(r"^\W*\d\.\s*(Missing|Beyond|Defects)", l)]
+    if found:
+        session(BUILDER_AGAIN.format(python=py, problems="A review of the change against SPEC.md found:\n" + keep_only_review))
+    after_review = intent_check()
+    phases["review_seconds"] = round(time.time() - t)
+
+    for name in ("SPEC.md", "ASK.md"):
+        if (workdir / name).exists():
+            shutil.copy(workdir / name, rundir / name)
+    if hidden.exists():
+        shutil.copytree(hidden, rundir / "intent-tests")
+    score = lambda g: f"{sum(g.values())}/{len(g)}"
+    return {"work": workdir, "statement": statement, "phases": phases, "clauses": len(clauses),
+            "intent": {"at_base": score(at_base), "after_build": score(after_build),
+                       "after_gate": score(after_gate), "after_review": score(after_review)},
+            "gate_returned": gaps, "review_items": len(found)}
+
+
+ARMS = {"plain": run_plain, "engine": run_engine, "staged": run_staged, "tdd": run_tdd,
+        "specloop": run_specloop}
 
 
 def main():
@@ -700,7 +970,7 @@ def main():
     ap.add_argument("--rescore", help="re-grade an existing run id without running the model")
     a = ap.parse_args()
 
-    taskdir = HERE / "tasks" / a.task
+    taskdir = task_dir(a.task)
     task = tomllib.load(open(taskdir / "task.toml", "rb"))
     src = fetch(task, a.cache)
     out = pathlib.Path(a.out)
@@ -729,7 +999,7 @@ def main():
         # every session of an engine run should have used the run's own engine copy
         foreign = sum(1 for p in logs if str(INSTALLED_ENGINE) in open(p, errors="replace").read()
                       ) if a.arm == "engine" and a.agent == "claude" else None
-        rec = {"run_id": run_id, "task": a.task, "task_commit": task["commit"],
+        rec = {"run_id": run_id, "task": a.task, "task_commit": task.get("commit"),
                "arm": a.arm, "tier": a.tier, "agent": a.agent, "model": model,
                "engine_commit": git("rev-parse", "--short", "HEAD", cwd=ROOT),
                "engine_dirty": bool(git("status", "--short", "--", "engine", "assemblies", "skills", "spine", cwd=ROOT)),
@@ -737,8 +1007,25 @@ def main():
                "wall_seconds": round(wall), "limit_hit": limits.hit,
                "budget_usd": a.budget_usd, "timeout_seconds": a.timeout, **got,
                "sessions_on_installed_engine": foreign,
+               "usage_capped": "usage limit" in (rundir / "sessions.log").read_text(errors="replace")
+               if (rundir / "sessions.log").exists() else False,
                **measure.summarise(workdir, task.get("leak-patterns", []), a.agent, started)}
 
+    if task.get("kind") == "repo":
+        rec["repo_score"] = score_repo.score(task, taskdir, rundir / "work")
+        rec["task_commit"] = task["base"]
+        rec["trace"] = {**tracemod.trace(rundir / "work"), "map": tracemod.map_report(rundir / "work", ROOT)}
+        json.dump(rec, open(rundir / "record.json", "w"), indent=1)
+        brief = {k: rec.get(k) for k in (
+            "run_id", "task", "arm", "agent", "model", "engine_commit", "started", "wall_seconds",
+            "limit_hit", "engine_end", "sessions", "cost_usd", "tool_calls_total")}
+        sc = rec["repo_score"]
+        brief.update(targets_passing=sc["targets_passing"], targets_total=sc["targets_total"],
+                     regressions=sc["regressions"])
+        with open(out / "INDEX.jsonl", "a") as f:
+            f.write(json.dumps({**brief, "rescored": bool(a.rescore)}) + "\n")
+        print(json.dumps({**brief, "by_role": rec.get("by_role")}, indent=1))
+        return
     stages = SCORERS[a.task](rundir / "work", src, task["stages"])
     passed = [s["passed"] for s in stages]
     rec["stages"] = stages
