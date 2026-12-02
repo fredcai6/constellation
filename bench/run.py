@@ -198,7 +198,7 @@ INSTALLED_ENGINE = pathlib.Path.home() / ".claude" / "constellation"
 # The `local` agent: Claude Code driving a model served on this machine, through
 # bench/local_proxy.py (which makes its requests acceptable to the model's chat
 # template). The proxy's address is set once the run starts it.
-LOCAL = {"url": "", "context": "60000"}
+LOCAL = {"url": "", "context": os.environ.get("BENCH_LOCAL_CONTEXT", "120000")}
 
 
 def local_env():
@@ -1140,7 +1140,8 @@ def main():
             import socket
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]
-            proxy = subprocess.Popen([sys.executable, "-m", "bench.local_proxy", str(port)], cwd=ROOT,
+            proxy = subprocess.Popen([sys.executable, "-m", "bench.local_proxy", str(port),
+                                      os.environ.get("BENCH_LOCAL_UPSTREAM", "http://localhost:8005")], cwd=ROOT,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             LOCAL["url"] = f"http://127.0.0.1:{port}"
             import atexit
