@@ -223,7 +223,8 @@ def local_wrapper(workdir, task):
         (bindir / "gh").chmod(0o755)
     env = " ".join(f"--setenv {k} '{v}'" for k, v in local_env().items())
     box = ("bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --die-with-parent "
-           f"--bind {workdir} {workdir} --bind {home / '.claude'} {home / '.claude'} "
+           + no_host_services()
+           + f"--bind {workdir} {workdir} --bind {home / '.claude'} {home / '.claude'} "
            + (f"--bind {home / '.claude.json'} {home / '.claude.json'} " if (home / '.claude.json').exists() else "")
            + "".join(f"--tmpfs {d} " for d in hide if d.is_dir())
            + "".join(f"--ro-bind {d} {d} " for d in keep)
@@ -287,6 +288,25 @@ def hidden_from(task):
     return [d for d in hide if d.is_dir()], keep
 
 
+# [no-host-services]
+# Rationale: a read-only bind of the machine still lets a session talk to the
+#   host's services over their sockets. Agents building workstation-manager
+#   followed its own docs and ran `systemctl --user restart workstation-manager`
+#   from inside the sandbox, restarting the real broker twenty times in a day
+#   and interrupting a queued job (2026-12-02). The user's runtime directory
+#   (the systemd and D-Bus sockets) and Docker's socket are covered, so such a
+#   command fails inside the sandbox instead of reaching the machine.
+def no_host_services():
+    """bwrap arguments that cut a session off from the host's service sockets."""
+    run_user = pathlib.Path(f"/run/user/{os.getuid()}")
+    out = [f"--tmpfs {run_user}", "--unsetenv DBUS_SESSION_BUS_ADDRESS"]
+    # /var/run is a link to /run: bind the one real path
+    for sock in sorted({os.path.realpath(p) for p in ("/var/run/docker.sock", "/run/docker.sock")
+                        if os.path.exists(p)}):
+        out.append(f"--ro-bind /dev/null {sock}")
+    return " ".join(out) + " "
+
+
 def codex_wrapper(workdir, nested, task=None):
     """Write the wrapper beside the workdir and return its path.
 
@@ -309,6 +329,7 @@ def codex_wrapper(workdir, nested, task=None):
         own = [d for d in [workdir, workdir.parent / f"{workdir.name}-remote.git"] if d.exists()]
         seen = [bindir, workdir.parent / f"{workdir.name}-engine"]
         outer = ("bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --die-with-parent "
+                 + no_host_services()
                  + "".join(f"--tmpfs {d} " for d in hide)
                  + "".join(f"--ro-bind {d} {d} " for d in keep)
                  + " ".join(f"--bind {d} {d}" for d in [*own, home])
