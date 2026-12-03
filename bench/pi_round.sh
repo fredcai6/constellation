@@ -22,6 +22,10 @@ trap 'docker stop $name >/dev/null 2>&1' EXIT TERM INT
 for _ in $(seq 120); do curl -sf localhost:$port/health >/dev/null && break; sleep 5; done
 curl -sf localhost:$port/health >/dev/null || { echo "server did not come up"; docker logs --tail 30 $name; exit 1; }
 echo "server up (mtp=${BENCH_MTP:-off})"
+# one fixed generation, so the log says what decode rate this server gives
+curl -s -m 600 localhost:$port/completion -H 'content-type: application/json' \
+  -d '{"prompt":"Write a Python function that parses ISO 8601 durations, with docstring and tests.\n","n_predict":512,"temperature":0}' \
+  | python3 -c "import sys,json; t=json.load(sys.stdin).get('timings',{}); print('probe: decode', round(t.get('predicted_per_second',0),1), 'tok/s;', 'drafted', t.get('draft_n'), 'accepted', t.get('draft_n_accepted'))"
 export BENCH_PI_BASE=http://localhost:$port/v1
 total=$#; i=0
 for spec in "$@"; do
