@@ -5,9 +5,10 @@
 # The job holds ~21 GB of the card through the queue (more than fits beside the
 # interactive pair, so the broker lends the card), runs its specs one at a time,
 # and stops the server on exit.
-#   ws submit --vram 22G ... -- bench/pi_round.sh <runs-out> <cache> <model-label> <spec>...
+#   ws submit --vram 22G ... -- bench/pi_round.sh <runs-out> <cache> <spec>...
+# where each spec is "task:arm:statement:model-label" (see pi_wrapper for labels).
 set -u
-out=$1; cache=$2; model=$3; shift 3
+out=$1; cache=$2; shift 2
 port=18110; name=bench-pi-qwen-$$
 done_dir=$out/.pi-round-done; mkdir -p "$done_dir"
 docker run -d --rm --name $name --label "${WS_JOB_LABEL:-bench}" \
@@ -30,7 +31,7 @@ export BENCH_PI_BASE=http://localhost:$port/v1
 total=$#; i=0
 for spec in "$@"; do
   i=$((i+1)); echo "chunk $i/$total $spec"
-  IFS=: read -r task arm statement <<<"$spec"
+  IFS=: read -r task arm statement model <<<"$spec"
   marker="$done_dir/$model.mtp${BENCH_MTP:-0}.$task.$arm.$statement"
   [ -e "$marker" ] && continue
   BENCH_STATEMENT=$statement python3 -m bench.run --task "$task" --arm "$arm" --agent pi \

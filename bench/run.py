@@ -261,15 +261,26 @@ def pi_wrapper(workdir, task, model):
     pidir = workdir.parent / f"{workdir.name}-pi"
     (pidir / "agent").mkdir(parents=True, exist_ok=True)
     (pidir / "sessions").mkdir(exist_ok=True)
-    base = model.split("-medium")[0].split("-low")[0]
-    effort = next((e for e in ("medium", "low") if model.endswith("-" + e)), "")
-    entry = {"id": base, "name": model, "reasoning": True,
+    # The label's suffix says how the model thinks: -medium / -low set the
+    # template's reasoning effort; -nothink turns thinking off (with the card's
+    # non-thinking sampling); -budgetN caps each turn's thinking at N tokens
+    # (llama.cpp's per-request thinking_budget_tokens). No suffix: the defaults.
+    base = "qwen-27b" if model.startswith("qwen-27b") else model
+    mode = model[len("qwen-27b") + 1:] if model.startswith("qwen-27b-") else ""
+    entry = {"id": base, "name": model, "reasoning": mode != "nothink",
              "contextWindow": int(os.environ.get("BENCH_PI_CONTEXT", "60000")), "maxTokens": 16384}
-    if effort:
-        entry["samplingParams"] = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
-                                   "presence_penalty": 0.0}
-        entry["compat"] = {"thinkingFormat": "chat-template",
-                           "chatTemplateKwargs": {"reasoning_effort": effort}}
+    thinking_sampling = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
+    if mode in ("medium", "low"):
+        entry["samplingParams"] = thinking_sampling
+        entry["compat"] = {"thinkingFormat": "chat-template", "chatTemplateKwargs": {"reasoning_effort": mode}}
+    elif mode == "nothink":
+        entry["samplingParams"] = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0,
+                                   "presence_penalty": 1.5}
+        entry["compat"] = {"thinkingFormat": "chat-template", "chatTemplateKwargs": {"enable_thinking": False}}
+    elif mode.startswith("budget"):
+        entry["samplingParams"] = {**thinking_sampling, "thinking_budget_tokens": int(mode[len("budget"):])}
+        # only the template's own defaults: Pi sends no effort field of its own
+        entry["compat"] = {"thinkingFormat": "chat-template", "chatTemplateKwargs": {}}
     (pidir / "agent" / "models.json").write_text(json.dumps({"providers": {"localq": {
         "baseUrl": os.environ.get("BENCH_PI_BASE", "http://localhost:8005/v1"),
         "api": "openai-completions", "apiKey": "local", "models": [entry]}}}, indent=1))
