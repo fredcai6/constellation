@@ -23,6 +23,19 @@ def test_a_written_out_suite_command_on_some_tests_counts_too(tmp_path):
     assert got == {"suite": "palette:test"}
 
 
+def test_extra_flags_before_the_tests_still_count(tmp_path):
+    """A proof that runs the suite's runner with flags of its own gets the whole suite."""
+    root = _palette(tmp_path)
+    got = cli._suite_order(FORM, {"proof": "python3 -m pytest -p no:ws_pytest -q tests/a.py"}, root)
+    assert got == {"suite": "palette:test"}
+
+
+def test_another_program_is_not_the_suites_runner(tmp_path):
+    """The same interpreter running another module is not the project's suite."""
+    root = _palette(tmp_path)
+    assert cli._suite_order(FORM, {"proof": "python3 -m mypy src"}, root) == {}
+
+
 def test_no_second_run_when_the_proof_is_the_suite(tmp_path):
     """A proof that already is the suite is not run twice."""
     root = _palette(tmp_path)
