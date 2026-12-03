@@ -13,6 +13,21 @@ import http.server, json, sys, urllib.error, urllib.request
 
 UPSTREAM = sys.argv[2] if len(sys.argv) > 2 else "http://localhost:8005"
 MODEL = "qwen-27b"
+# Optional per-request tuning, so the shared server's own settings stay as they
+# are: the chat template's reasoning effort (xhigh | medium | low; the template
+# defaults to xhigh) and the sampling Qwen's model card gives for thinking mode,
+# which Codex does not send itself (it has no top_k or min_p).
+EFFORT = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else ""
+TUNED_SAMPLING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
+                  "presence_penalty": 0.0, "repeat_penalty": 1.0}
+
+
+def tune(body):
+    """`body` with the reasoning effort and card sampling, where asked for."""
+    if EFFORT:
+        body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}), "reasoning_effort": EFFORT}
+        body.update(TUNED_SAMPLING)
+    return body
 
 
 def _blocks(content):
@@ -65,9 +80,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("content-length", 0)))
         try:
             if self.path.startswith("/v1/messages"):
-                data = json.dumps(fold(json.loads(raw))).encode()
+                data = json.dumps(tune(fold(json.loads(raw)))).encode()
             elif self.path.startswith("/v1/responses"):
-                data = json.dumps(fold_responses(json.loads(raw))).encode()
+                data = json.dumps(tune(fold_responses(json.loads(raw)))).encode()
             else:
                 data = raw
         except ValueError:

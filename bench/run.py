@@ -1177,8 +1177,12 @@ def main():
             import socket
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]
+            # a model label ending -medium or -low asks the proxy for that reasoning
+            # effort with the card's sampling; the plain name is the untuned default
+            effort = next((e for e in ("medium", "low") if model.endswith("-" + e)), "")
             proxy = subprocess.Popen([sys.executable, "-m", "bench.local_proxy", str(port),
-                                      os.environ.get("BENCH_LOCAL_UPSTREAM", "http://localhost:8005")], cwd=ROOT,
+                                      os.environ.get("BENCH_LOCAL_UPSTREAM", "http://localhost:8005"),
+                                      effort], cwd=ROOT,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             LOCAL["url"] = f"http://127.0.0.1:{port}"
             import atexit
