@@ -37,13 +37,39 @@ def fold(body):
     return body
 
 
+def fold_responses(body):
+    """A Responses request with every system or developer item after the first
+    message made a user item: Codex sends its reminders that way, and the
+    template refuses a system message that is not first."""
+    items, seen_message = [], False
+    for item in body.get("input", []) if isinstance(body.get("input"), list) else []:
+        role = item.get("role")
+        if role in ("system", "developer") and seen_message:
+            item = {**item, "role": "user"}
+            item["content"] = [{**c, "type": "input_text"} if c.get("type") in ("input_text", "output_text", "text")
+                               else c for c in item.get("content", [])] if isinstance(item.get("content"), list) \
+                else item.get("content")
+        if item.get("type", "message") == "message" and role:
+            seen_message = True
+        items.append(item)
+    if items:
+        body["input"] = items
+    body["model"] = MODEL
+    return body
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("content-length", 0)))
         try:
-            data = json.dumps(fold(json.loads(raw))).encode() if self.path.startswith("/v1/messages") else raw
+            if self.path.startswith("/v1/messages"):
+                data = json.dumps(fold(json.loads(raw))).encode()
+            elif self.path.startswith("/v1/responses"):
+                data = json.dumps(fold_responses(json.loads(raw))).encode()
+            else:
+                data = raw
         except ValueError:
             data = raw
         req = urllib.request.Request(UPSTREAM + self.path.split("?")[0], data=data, method="POST",

@@ -198,7 +198,10 @@ INSTALLED_ENGINE = pathlib.Path.home() / ".claude" / "constellation"
 # The `local` agent: Claude Code driving a model served on this machine, through
 # bench/local_proxy.py (which makes its requests acceptable to the model's chat
 # template). The proxy's address is set once the run starts it.
-LOCAL = {"url": "", "context": os.environ.get("BENCH_LOCAL_CONTEXT", "120000")}
+LOCAL = {"url": "", "context": os.environ.get("BENCH_LOCAL_CONTEXT", "120000"),
+         # Codex on the shared server: one session in its 64k pool, compacting early
+         "codex_window": os.environ.get("BENCH_CODEX_WINDOW", "60000"),
+         "codex_compact": os.environ.get("BENCH_CODEX_COMPACT", "45000")}
 
 
 def local_env():
@@ -259,7 +262,7 @@ CODEX_WRAPPER = """#!/bin/sh
 # is read off whether the home directory can be written.
 model="$1"; brief="$2"
 probe="$HOME/.bench-sandbox-probe-$$"
-common="--ignore-user-config --skip-git-repo-check -c model_reasoning_effort=medium"
+common="--ignore-user-config --skip-git-repo-check -c model_reasoning_effort=medium{provider}"
 if ( : > "$probe" ) 2>/dev/null; then
   rm -f "$probe"
   exec {outer} "{headless}
@@ -349,7 +352,15 @@ def codex_wrapper(workdir, nested, task=None):
     # Written once: sessions started in parallel all call this, and rewriting a
     # script another thread is executing fails that launch ("text file busy").
     path = bindir / "bench-agent"
-    text = CODEX_WRAPPER.format(outer=outer, headless=harness.HEADLESS.replace('"', "'"))
+    # A local model is reached through the proxy as one more provider; the
+    # context it declares makes Codex compact inside the server's pool.
+    provider = ("" if not LOCAL["url"] else
+                " -c model_provider=localq -c model_providers.localq.name=localq"
+                f" -c model_providers.localq.base_url={LOCAL['url']}/v1"
+                " -c model_providers.localq.wire_api=responses"
+                f" -c model_context_window={LOCAL['codex_window']}"
+                f" -c model_auto_compact_token_limit={LOCAL['codex_compact']}")
+    text = CODEX_WRAPPER.format(outer=outer, headless=harness.HEADLESS.replace('"', "'"), provider=provider)
     if not path.exists() or path.read_text() != text:
         tmp = bindir / f"bench-agent.{os.getpid()}.{time.monotonic_ns()}"
         tmp.write_text(text)
@@ -1147,6 +1158,8 @@ def main():
     ap.add_argument("--cache", required=True, help="where task sources are cloned")
     ap.add_argument("--work", default="/tmp", help="parent of the agent's working directory")
     ap.add_argument("--rescore", help="re-grade an existing run id without running the model")
+    ap.add_argument("--local", action="store_true",
+                    help="with --agent codex: serve --model from this machine's llama.cpp server")
     a = ap.parse_args()
 
     taskdir = task_dir(a.task)
@@ -1160,7 +1173,7 @@ def main():
     else:
         started = datetime.datetime.now().astimezone()
         model = a.model or {"codex": "gpt-6-luna", "local": "qwen-27b"}.get(a.agent) or harness.tier_model(a.tier)
-        if a.agent == "local":
+        if a.agent == "local" or a.local:
             import socket
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]
