@@ -131,7 +131,49 @@ def codex_session(path, leak_patterns=()):
             "tool_calls": dict(tools), "tool_calls_total": sum(tools.values()), "leaks": leaks}
 
 
+def pi_transcripts(workdir):
+    """Pi session logs of a run: the bench gives each run its own session directory."""
+    root = pathlib.Path(workdir).parent / f"{pathlib.Path(workdir).name}-pi" / "sessions"
+    return sorted(str(p) for p in root.glob("**/*.jsonl")) if root.exists() else []
+
+
+def pi_session(path, leak_patterns=()):
+    """One Pi session: tokens summed over its assistant messages, tool calls counted."""
+    tools, leaks, first, model, messages = collections.Counter(), [], None, None, 0
+    tot = {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0}
+    for line in open(path, errors="replace"):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get("type") == "model_change":
+            model = ev.get("modelId") or ev.get("model") or model
+        m = ev.get("message") or {}
+        content = m.get("content") if isinstance(m.get("content"), list) else []
+        if m.get("role") == "user" and first is None:
+            first = " ".join(c.get("text", "") for c in content if isinstance(c, dict))
+        if m.get("role") == "assistant":
+            messages += 1
+            u = m.get("usage") or {}
+            tot["input"] += u.get("input", 0); tot["output"] += u.get("output", 0)
+            tot["cache_read"] += u.get("cacheRead", 0); tot["cache_write"] += u.get("cacheWrite", 0)
+            for c in content:
+                if isinstance(c, dict) and c.get("type") == "toolCall":
+                    args = json.dumps(c.get("arguments", {}))
+                    tools[f'{c.get("name", "tool")}:' + bash_kind(args)] += 1
+                    hit = [x for x in leak_patterns if x in args]
+                    if hit:
+                        leaks.append({"patterns": hit, "command": args[:300]})
+    head = (first or "")[:1500]
+    found = [(head.find(r), r) for r in ROLES if r in head]
+    return {"file": os.path.basename(path), "role": min(found)[1] if found else "unnamed",
+            "model": model, "messages": messages, "tokens": tot, "cost_usd": price(model, tot),
+            "tool_calls": dict(tools), "tool_calls_total": sum(tools.values()), "leaks": leaks}
+
+
 def sessions_of(workdir, agent, since, leak_patterns=()):
+    if agent == "pi":
+        return [pi_session(p, leak_patterns) for p in pi_transcripts(workdir)]
     if agent == "codex":
         return [codex_session(p, leak_patterns) for p in codex_transcripts(workdir, since)]
     return [session(p, leak_patterns) for p in transcripts(workdir)]

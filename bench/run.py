@@ -246,12 +246,66 @@ def local_wrapper(workdir, task):
     return str(path)
 
 
+# The `pi` agent: the Pi coding agent (constellation-pi's pinned SDK) on a
+# model served on this machine, over llama.cpp's chat-completions endpoint.
+# Pi's own config carries what the proxy did for Codex: the chat template's
+# reasoning effort, the model card's sampling and the context window it
+# compacts inside. Its system prompt is about 1,600 tokens.
+PI_BIN = pathlib.Path.home() / "projects" / "constellation-pi" / "node_modules" / ".bin" / "pi"
+
+
+def pi_wrapper(workdir, task, model):
+    """`bench-pi <model> <brief>`: one Pi session in the repo-task sandbox."""
+    bindir = workdir.parent / f"{workdir.name}-fakebin"
+    bindir.mkdir(exist_ok=True)
+    pidir = workdir.parent / f"{workdir.name}-pi"
+    (pidir / "agent").mkdir(parents=True, exist_ok=True)
+    (pidir / "sessions").mkdir(exist_ok=True)
+    base = model.split("-medium")[0].split("-low")[0]
+    effort = next((e for e in ("medium", "low") if model.endswith("-" + e)), "")
+    entry = {"id": base, "name": model, "reasoning": True,
+             "contextWindow": int(os.environ.get("BENCH_PI_CONTEXT", "60000")), "maxTokens": 16384}
+    if effort:
+        entry["samplingParams"] = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
+                                   "presence_penalty": 0.0}
+        entry["compat"] = {"thinkingFormat": "chat-template",
+                           "chatTemplateKwargs": {"reasoning_effort": effort}}
+    (pidir / "agent" / "models.json").write_text(json.dumps({"providers": {"localq": {
+        "baseUrl": os.environ.get("BENCH_PI_BASE", "http://localhost:8005/v1"),
+        "api": "openai-completions", "apiKey": "local", "models": [entry]}}}, indent=1))
+    hide, keep = hidden_from(task or {})
+    hide = [*hide, pathlib.Path.home() / ".claude" / "projects" / "-home-tommy-projects" / "memory"]
+    if not (bindir / "gh").exists():
+        (bindir / "gh").write_text('#!/bin/sh\nexit 0\n')
+        (bindir / "gh").chmod(0o755)
+    box = ("bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --die-with-parent "
+           + no_host_services()
+           + f"--bind {workdir} {workdir} --bind {pidir} {pidir} "
+           + "".join(f"--tmpfs {d} " for d in hide if d.is_dir())
+           + "".join(f"--ro-bind {d} {d} " for d in keep)
+           + (f"--ro-bind {bindir / 'gh'} {shutil.which('gh')} " if shutil.which("gh") else "")
+           + f"--unsetenv PYTEST_PLUGINS --setenv PI_CODING_AGENT_DIR {pidir / 'agent'} --setenv PI_OFFLINE 1")
+    path = bindir / "bench-pi"
+    text = ('#!/bin/sh\nmodel="$1"; brief="$2"\n'
+            f'exec {box} -- {PI_BIN} -p --model "localq/$model" --no-extensions --no-skills '
+            f'--no-prompt-templates --no-mcp --no-themes --session-dir {pidir / "sessions"} '
+            f'--append-system-prompt "{harness.HEADLESS.replace(chr(34), chr(39))}" -- "$brief" </dev/null\n')
+    if not path.exists() or path.read_text() != text:
+        tmp = bindir / f"bench-pi.{os.getpid()}.{time.monotonic_ns()}"
+        tmp.write_text(text)
+        tmp.chmod(0o755)
+        os.replace(tmp, path)
+    return str(path)
+
+
 def agent_cmd(limits, workdir, task, model, brief):
     """The command for one session of `brief` in `workdir`, in the run's harness."""
     if limits.agent == "codex":
         return [codex_wrapper(workdir, nested=False, task=task), model, brief]
     if limits.agent == "local":
         return [local_wrapper(workdir, task), model, brief]
+    if limits.agent == "pi":
+        return [pi_wrapper(workdir, task, model), model, brief]
     return ["claude", "-p", brief, "--model", model, *TOOLS, "--append-system-prompt",
             harness.HEADLESS, "--setting-sources", "project", "--strict-mcp-config"]
 
@@ -374,7 +428,7 @@ def run_plain(task, taskdir, src, workdir, model, limits, rundir):
     # of the full statement, the control for a spec written from the same ask
     prepare(task, taskdir, src, workdir,
             statement="ASK.md" if os.environ.get("BENCH_STATEMENT") == "ask" else "ISSUE.md")
-    if limits.agent in ("codex", "local"):
+    if limits.agent in ("codex", "local", "pi"):
         cmd = agent_cmd(limits, workdir, task, model, PLAIN_BRIEF)
     else:
         # `--setting-sources project` keeps the user's own skills, memory and
@@ -1148,7 +1202,7 @@ def main():
     ap.add_argument("--task", required=True)
     ap.add_argument("--arm", required=True, choices=sorted(ARMS))
     ap.add_argument("--tier", default="light")
-    ap.add_argument("--agent", default="claude", choices=["claude", "codex", "local"],
+    ap.add_argument("--agent", default="claude", choices=["claude", "codex", "local", "pi"],
                     help="the harness every session runs in")
     ap.add_argument("--model", help="model id for every session; default is the palette's tier "
                                     "for claude and gpt-6-luna for codex")
@@ -1172,7 +1226,7 @@ def main():
         rec = json.load(open(rundir / "record.json"))
     else:
         started = datetime.datetime.now().astimezone()
-        model = a.model or {"codex": "gpt-6-luna", "local": "qwen-27b"}.get(a.agent) or harness.tier_model(a.tier)
+        model = a.model or {"codex": "gpt-6-luna", "local": "qwen-27b", "pi": "qwen-27b-medium"}.get(a.agent) or harness.tier_model(a.tier)
         if a.agent == "local" or a.local:
             import socket
             with socket.socket() as sock:
@@ -1201,6 +1255,7 @@ def main():
         if (workdir / ".agent-work").exists():
             shutil.copytree(workdir / ".agent-work", rundir / "agent-work-root", symlinks=True)
         logs = (measure.codex_transcripts(workdir, started) if a.agent == "codex"
+                else measure.pi_transcripts(workdir) if a.agent == "pi"
                 else measure.transcripts(workdir))
         (rundir / "transcripts.txt").write_text("\n".join(logs) + "\n")
         # every session of an engine run should have used the run's own engine copy
