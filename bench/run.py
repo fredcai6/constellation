@@ -278,8 +278,10 @@ def pi_wrapper(workdir, task, model):
                                    "presence_penalty": 1.5}
         entry["compat"] = {"thinkingFormat": "chat-template", "chatTemplateKwargs": {"enable_thinking": False}}
     elif mode.startswith("budget"):
-        budget = int(mode[len("budget"):])
-        entry["samplingParams"] = {**thinking_sampling, "thinking_budget_tokens": budget}
+        # -budgetN-dflt keeps the server's own sampling instead of the card's
+        budget = int(mode[len("budget"):].split("-")[0])
+        sampling = {} if mode.endswith("-dflt") else thinking_sampling
+        entry["samplingParams"] = {**sampling, "thinking_budget_tokens": budget}
         # Thinking and the answer share a turn's output tokens: a cap equal to
         # the output limit lets a turn spend it all on thinking and act on
         # nothing, and Pi then ends the session (story-exposure, 16k cap,
