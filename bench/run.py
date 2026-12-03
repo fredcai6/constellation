@@ -278,7 +278,13 @@ def pi_wrapper(workdir, task, model):
                                    "presence_penalty": 1.5}
         entry["compat"] = {"thinkingFormat": "chat-template", "chatTemplateKwargs": {"enable_thinking": False}}
     elif mode.startswith("budget"):
-        entry["samplingParams"] = {**thinking_sampling, "thinking_budget_tokens": int(mode[len("budget"):])}
+        budget = int(mode[len("budget"):])
+        entry["samplingParams"] = {**thinking_sampling, "thinking_budget_tokens": budget}
+        # Thinking and the answer share a turn's output tokens: a cap equal to
+        # the output limit lets a turn spend it all on thinking and act on
+        # nothing, and Pi then ends the session (story-exposure, 16k cap,
+        # 2026-12-03). The turn keeps 16k past the cap for its answer.
+        entry["maxTokens"] = budget + 16384
         # only the template's own defaults: Pi sends no effort field of its own
         entry["compat"] = {"thinkingFormat": "chat-template", "chatTemplateKwargs": {}}
     (pidir / "agent" / "models.json").write_text(json.dumps({"providers": {"localq": {
