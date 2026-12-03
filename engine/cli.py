@@ -2854,9 +2854,26 @@ def _suite_order(form, orders, root):
                  for part in str(orders.get("proof", "")).split("&&")]
     except SystemExit:
         return {}
-    if whole in parts or not any(part.startswith(whole + " ") for part in parts):
+    if whole in parts or not any(_runs_the_suites_runner(part, whole) for part in parts):
         return {}
     return {"suite": "palette:test"}
+
+
+def _runs_the_suites_runner(part, whole):
+    """True when command `part` runs the same program (and `-m` module) as the
+    palette's test command `whole`, with its own flags and tests in any order:
+    `python3 -m pytest -p no:x -q tests/a.py` runs `python3 -m pytest -q`'s
+    runner. Matching the whole command as a prefix missed that form, and a
+    regression landed unseen behind it."""
+    import shlex
+    try:
+        mine, theirs = shlex.split(part), shlex.split(whole)
+    except ValueError:
+        return False
+    if not mine or not theirs or mine[0] != theirs[0]:
+        return False
+    module = theirs[theirs.index("-m") + 1] if "-m" in theirs[:-1] else None
+    return module is None or any(mine[i:i + 2] == ["-m", module] for i in range(len(mine) - 1))
 
 
 # [ruled-proof-read-live]
