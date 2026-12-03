@@ -16,6 +16,13 @@ def test_suite_runs_beside_a_narrower_proof(tmp_path):
     assert got == {"suite": "palette:test"}
 
 
+def test_a_written_out_suite_command_on_some_tests_counts_too(tmp_path):
+    """A proof that spells out the palette's command on some tests gets the whole suite."""
+    root = _palette(tmp_path)
+    got = cli._suite_order(FORM, {"proof": "python3 -m pytest -q tests/test_new.py -k lane"}, root)
+    assert got == {"suite": "palette:test"}
+
+
 def test_no_second_run_when_the_proof_is_the_suite(tmp_path):
     """A proof that already is the suite is not run twice."""
     root = _palette(tmp_path)

@@ -2840,14 +2840,21 @@ def _suite_order(form, orders, root):
     without running all of it; else `{}`."""
     if not any(f["id"] == "suite" and f.get("kind") == "check" for f in form["fields"]):
         return {}
-    # Only a proof that runs part of the palette's own suite: one that runs
-    # some other command entirely says nothing about which suite is the
-    # project's, and the whole of it is then not the engine's to guess.
-    parts = [part.strip() for part in str(orders.get("proof", "")).split("&&")]
-    narrowed = [part for part in parts if part.startswith("palette:test ")]
-    if "palette:test" in parts or not narrowed:
+    # Only a proof that runs part of the palette's own suite -- named as
+    # `palette:test <tests>` or written out as the palette's command with
+    # tests after it: one that runs some other command entirely says nothing
+    # about which suite is the project's, and the whole of it is then not the
+    # engine's to guess. Planners write both forms (the run-time estimates task,
+    # 2026-12-02: raw commands, and two regressions landed unseen).
+    whole = str(_palette(root).get("commands", {}).get("test") or "").strip()
+    if not whole:
         return {}
-    if not _palette(root).get("commands", {}).get("test"):
+    try:
+        parts = [_resolve_command(part.strip(), root).strip()
+                 for part in str(orders.get("proof", "")).split("&&")]
+    except SystemExit:
+        return {}
+    if whole in parts or not any(part.startswith(whole + " ") for part in parts):
         return {}
     return {"suite": "palette:test"}
 
