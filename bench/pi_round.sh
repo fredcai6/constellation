@@ -49,7 +49,12 @@ for spec in "$@"; do
   agent=${agent:-pi}
   marker="$done_dir/$model.$agent.mtp${BENCH_MTP:-0}.$task.$arm.$statement"
   [ -e "$marker" ] && continue
-  start_server || { echo "server did not come up for $spec"; continue; }
+  # a server that does not come up is removed and started once more after a
+  # pause: right after the last run's server, the card can still be freeing
+  if ! start_server; then
+    stop_server; sleep 60
+    start_server || { echo "server did not come up for $spec"; stop_server; continue; }
+  fi
   if [ "$agent" = codex ]; then
     BENCH_LOCAL_UPSTREAM=http://localhost:$port BENCH_STATEMENT=$statement python3 -m bench.run \
       --task "$task" --arm "$arm" --agent codex --local --model "$model" --timeout 10800 \
