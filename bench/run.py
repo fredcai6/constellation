@@ -265,9 +265,10 @@ def pi_wrapper(workdir, task, model):
     # template's reasoning effort; -nothink turns thinking off (with the card's
     # non-thinking sampling); -budgetN caps each turn's thinking at N tokens
     # (llama.cpp's per-request thinking_budget_tokens). No suffix: the defaults.
-    base = "qwen-27b" if model.startswith("qwen-27b") else model
+    # Dory (the interactive pair's default model) answers to the server's own alias
+    base = "qwen-27b" if model.startswith("qwen-27b") else "local" if model == "dory" else model
     mode = model[len("qwen-27b") + 1:] if model.startswith("qwen-27b-") else ""
-    entry = {"id": base, "name": model, "reasoning": mode != "nothink",
+    entry = {"id": base, "name": model, "reasoning": mode != "nothink" and model != "dory",
              "contextWindow": int(os.environ.get("BENCH_PI_CONTEXT", "60000")),
              # a turn's thinking and a whole file written in one call share this: at 16k
              # a test writer's turn ran out mid-file and Pi ended the session
