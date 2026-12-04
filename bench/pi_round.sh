@@ -2,8 +2,9 @@
 # One ws job for a round of local-model runs on Qwen served by a llama.cpp server
 # of the job's own, with multi-token prediction on: the GGUF carries its MTP
 # head, and drafting pays only with one request at a time, so the server runs
-# one slot. The job holds ~24 GB of the card through the queue (more than fits
-# beside the interactive pair, so the broker lends the card).
+# one slot. For Qwen the job holds ~24 GB of the card through the queue (more
+# than fits beside the interactive pair, so the broker lends the card); a small
+# model (BENCH_MODEL_FILE, BENCH_IMAGE) can run beside the pair.
 #
 # Each run gets a fresh server: a run cut off at its time limit left the server
 # generating for a client that was gone, and every request of the next two runs
@@ -22,7 +23,7 @@ start_server() {
   docker run -d --rm --name $name --label "${WS_JOB_LABEL:-bench}" \
     --cpuset-cpus "${WS_JOB_CPUS:-0-3}" --memory "${WS_JOB_MEM_MIB:-8192}m" \
     --device /dev/kfd --device /dev/dri --group-add 44 --group-add 992 \
-    -v /mnt/data/models:/models:ro -p 127.0.0.1:$port:8005 docker-llm:latest \
+    -v /mnt/data/models:/models:ro -p 127.0.0.1:$port:8005 ${BENCH_IMAGE:-docker-llm:latest} \
     --host 0.0.0.0 --port 8005 --model /models/gguf/$model_file --device ROCm0 \
     --alias local --ctx-size $ctx --n-gpu-layers 999 --flash-attn on --parallel 1 --jinja \
     --cache-type-k q8_0 --cache-type-v q8_0 \
