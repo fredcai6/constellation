@@ -289,6 +289,14 @@ def pi_wrapper(workdir, task, model):
         entry["maxTokens"] = budget + 16384
         # only the template's own defaults: Pi sends no effort field of its own
         entry["compat"] = {"thinkingFormat": "chat-template", "chatTemplateKwargs": {}}
+    # Pi's bash tool has no default time limit: a script over a whole dataset ran
+    # for 2.5 hours and the session waited on it (tennis spec loop, 2026-12-04).
+    # Its shell is a wrapper that gives every command a limit, as Codex does;
+    # a command cut off exits 124 and the model sees that.
+    shell = pidir / "agent" / "bash-with-limit"
+    shell.write_text('#!/bin/sh\nexec timeout -k 10 "${BENCH_CMD_TIMEOUT:-1200}" /bin/bash "$@"\n')
+    shell.chmod(0o755)
+    (pidir / "agent" / "settings.json").write_text(json.dumps({"shellPath": str(shell)}))
     (pidir / "agent" / "models.json").write_text(json.dumps({"providers": {"localq": {
         "baseUrl": os.environ.get("BENCH_PI_BASE", "http://localhost:8005/v1"),
         "api": "openai-completions", "apiKey": "local", "models": [entry]}}}, indent=1))
