@@ -268,7 +268,10 @@ def pi_wrapper(workdir, task, model):
     base = "qwen-27b" if model.startswith("qwen-27b") else model
     mode = model[len("qwen-27b") + 1:] if model.startswith("qwen-27b-") else ""
     entry = {"id": base, "name": model, "reasoning": mode != "nothink",
-             "contextWindow": int(os.environ.get("BENCH_PI_CONTEXT", "60000")), "maxTokens": 16384}
+             "contextWindow": int(os.environ.get("BENCH_PI_CONTEXT", "60000")),
+             # a turn's thinking and a whole file written in one call share this: at 16k
+             # a test writer's turn ran out mid-file and Pi ended the session
+             "maxTokens": int(os.environ.get("BENCH_PI_MAX_TOKENS", "32768"))}
     thinking_sampling = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
     if mode in ("medium", "low"):
         entry["samplingParams"] = thinking_sampling
@@ -286,7 +289,7 @@ def pi_wrapper(workdir, task, model):
         # the output limit lets a turn spend it all on thinking and act on
         # nothing, and Pi then ends the session (story-exposure, 16k cap,
         # 2026-12-03). The turn keeps 16k past the cap for its answer.
-        entry["maxTokens"] = budget + 16384
+        entry["maxTokens"] = budget + int(os.environ.get("BENCH_PI_MAX_TOKENS", "32768"))
         # only the template's own defaults: Pi sends no effort field of its own
         entry["compat"] = {"thinkingFormat": "chat-template", "chatTemplateKwargs": {}}
     # Pi's bash tool has no default time limit: a script over a whole dataset ran
