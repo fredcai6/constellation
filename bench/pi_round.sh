@@ -33,7 +33,10 @@ start_server() {
 stop_server() {
   # the server's own log is kept beside the run records before the container goes
   [ -n "${1:-}" ] && docker logs $name > "$1" 2>&1
-  docker stop $name >/dev/null 2>&1
+  # removal, not only stop: --rm removes in the background, and the next run's
+  # server takes the same name a moment later
+  docker rm -f $name >/dev/null 2>&1
+  while docker inspect $name >/dev/null 2>&1; do sleep 1; done
 }
 trap 'stop_server' EXIT TERM INT
 
