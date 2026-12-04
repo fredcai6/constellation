@@ -1192,8 +1192,9 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     keep_only_review = (workdir / "REVIEW.md").read_text(errors="replace") if (workdir / "REVIEW.md").exists() else ""
     keep_only([])   # a reviewer changes nothing
     (rundir / "REVIEW.md").write_text(keep_only_review)
-    found = [l for l in keep_only_review.splitlines() if l.strip() and l.strip().lower() not in ("none", "- none")
-             and not l.lstrip().startswith("#") and not _re.match(r"^\W*\d\.\s*(Missing|Beyond|Defects)", l)]
+    # a finding is a top-level bullet under one of the three headings; `none` is none
+    found = [l for l in keep_only_review.splitlines()
+             if _re.match(r"^[-*] ", l) and l[2:].strip().lower() not in ("none", "none.")]
     if found:
         session(BUILDER_AGAIN.format(python=py, problems="A review of the change against SPEC.md found:\n" + keep_only_review))
     after_review = intent_check()
