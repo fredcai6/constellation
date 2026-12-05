@@ -300,7 +300,13 @@ def pi_wrapper(workdir, task, model):
     shell = pidir / "agent" / "bash-with-limit"
     shell.write_text('#!/bin/sh\nexec timeout -k 10 "${BENCH_CMD_TIMEOUT:-1200}" /bin/bash "$@"\n')
     shell.chmod(0o755)
-    (pidir / "agent" / "settings.json").write_text(json.dumps({"shellPath": str(shell)}))
+    # Compaction starts while a whole turn's output still fits: with the default
+    # 16k reserve a small window ran out mid-turn, and in print mode Pi's overflow
+    # recovery ends the run (Dory at 54k, 2026-12-04).
+    max_out = int(os.environ.get("BENCH_PI_MAX_TOKENS", "32768"))
+    (pidir / "agent" / "settings.json").write_text(json.dumps({
+        "shellPath": str(shell),
+        "compaction": {"reserveTokens": max_out + 8192, "keepRecentTokens": 12000}}))
     (pidir / "agent" / "models.json").write_text(json.dumps({"providers": {"localq": {
         "baseUrl": os.environ.get("BENCH_PI_BASE", "http://localhost:8005/v1"),
         "api": "openai-completions", "apiKey": "local", "models": [entry]}}}, indent=1))
