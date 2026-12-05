@@ -12,7 +12,7 @@ PRICES = {"claude-haiku-4-5": {"in": 1.0, "out": 5.0, "cache_write": 2.0, "cache
           "gpt-6-luna": {"in": 0.10, "out": 0.50, "cache_write": 0.125, "cache_read": 0.01},
           # Sol: launch list price for gpt-6-sol, assumed for the point releases; approximate
           "gpt-6": {"in": 2.0, "out": 10.0, "cache_write": 2.5, "cache_read": 0.20}}
-ROLES = ("standing in for the owner", "issue-conductor", "gate-conductor", "spec-writer", "interrogator", "adjudicator", "test writer", "implementer",
+ROLES = ("standing in for the owner", "the learner", "the builder", "issue-conductor", "gate-conductor", "spec-writer", "interrogator", "adjudicator", "test writer", "implementer",
          "reviewer", "planner", "critic", "excursion", "explorer")
 
 
@@ -141,6 +141,7 @@ def pi_session(path, leak_patterns=()):
     """One Pi session: tokens summed over its assistant messages, tool calls counted."""
     tools, leaks, first, model, messages = collections.Counter(), [], None, None, 0
     tot = {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0}
+    calls_seen, first_write, ctx = 0, None, 0
     for line in open(path, errors="replace"):
         try:
             ev = json.loads(line)
@@ -157,9 +158,14 @@ def pi_session(path, leak_patterns=()):
             u = m.get("usage") or {}
             tot["input"] += u.get("input", 0); tot["output"] += u.get("output", 0)
             tot["cache_read"] += u.get("cacheRead", 0); tot["cache_write"] += u.get("cacheWrite", 0)
+            ctx = u.get("input", 0) + u.get("cacheRead", 0)
             for c in content:
                 if isinstance(c, dict) and c.get("type") == "toolCall":
                     args = json.dumps(c.get("arguments", {}))
+                    # how much an agent reads before it first writes: calls and context
+                    if first_write is None and (c.get("name") in ("write", "edit") or "cat >" in args):
+                        first_write = {"calls_before": calls_seen, "context": ctx}
+                    calls_seen += 1
                     tools[f'{c.get("name", "tool")}:' + bash_kind(args)] += 1
                     hit = [x for x in leak_patterns if x in args]
                     if hit:
@@ -168,7 +174,8 @@ def pi_session(path, leak_patterns=()):
     found = [(head.find(r), r) for r in ROLES if r in head]
     return {"file": os.path.basename(path), "role": min(found)[1] if found else "unnamed",
             "model": model, "messages": messages, "tokens": tot, "cost_usd": price(model, tot),
-            "tool_calls": dict(tools), "tool_calls_total": sum(tools.values()), "leaks": leaks}
+            "tool_calls": dict(tools), "tool_calls_total": sum(tools.values()), "leaks": leaks,
+            "first_write": first_write}
 
 
 def sessions_of(workdir, agent, since, leak_patterns=()):

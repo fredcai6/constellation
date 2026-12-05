@@ -326,7 +326,8 @@ def pi_wrapper(workdir, task, model):
     text = ('#!/bin/sh\nmodel="$1"; brief="$2"\n'
             f'exec {box} -- {PI_BIN} -p --model "localq/$model" --no-extensions --no-skills '
             f'--no-prompt-templates --no-mcp --no-themes --session-dir {pidir / "sessions"} '
-            f'--append-system-prompt "{harness.HEADLESS.replace(chr(34), chr(39))}" -- "$brief" </dev/null\n')
+            f'--append-system-prompt "{harness.HEADLESS.replace(chr(34), chr(39))}" '
+            '${PI_EXTRA_ARGS:-} -- "$brief" </dev/null\n')
     if not path.exists() or path.read_text() != text:
         tmp = bindir / f"bench-pi.{os.getpid()}.{time.monotonic_ns()}"
         tmp.write_text(text)
@@ -1231,8 +1232,112 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
             "gate_returned": gaps, "review_items": len(found)}
 
 
+LEARNER = """You are the learner for one change to this repository. Your one job is to learn what the change needs and write it down in BRIEF.md for a colleague who will build it with no other notes. You write no code and change no file but BRIEF.md.
+
+{statement} says what is wanted. Read the repository's agent guide and docs and the code the change touches.
+
+You have a reading budget: about {cap} tokens of context in all. Spend it on what the builder cannot do without, and write BRIEF.md well before it runs out. When it does run out you will be stopped and asked for the brief at once.
+
+BRIEF.md, under about 150 lines:
+1. What the change is, in three sentences.
+2. Files to change or create, each with what goes in it and why.
+3. Functions, classes and signatures to add or change, with the existing helpers to reuse (path and name).
+4. How the repository's tests run, and which existing tests touch this code.
+5. The order to build it in.
+6. What you are unsure of.
+Your turn ends when BRIEF.md is written."""
+
+LEARNER_STOP = """Your reading budget is spent. Stop reading now. Write BRIEF.md from what you have learned, in the shape your instructions give, and end your turn."""
+
+ACTOR = """You are the builder of one change to this repository. {statement} says what is wanted. BRIEF.md was written by a colleague who studied the repository for this change: the files, the functions, the helpers to reuse, how the tests run and the order to build in. Start from it, and read only what the brief does not tell you.
+
+Build the change, add tests for it with the repository's other tests, keep the docs it makes stale up to date, and run the whole test suite with `{python} -m pytest -q` before you finish. Do not commit. Your turn ends when the change is built and the suite passes."""
+
+
+def run_learnact(task, taskdir, src, workdir, model, limits, rundir):
+    """Learn, then act: a learner with a capped reading budget writes BRIEF.md;
+    a fresh builder gets the statement and the brief and nothing of the
+    learner's context.
+
+    The cap is a share of the model's window (BENCH_LEARN_SHARE, default a
+    third). The harness watches the learner's session and, once its context
+    passes the cap, stops it and resumes the same session with one order:
+    write the brief now. So the reading is bounded the way time is for a
+    person told how long they have, and the builder starts clean."""
+    statement = "ASK.md" if os.environ.get("BENCH_STATEMENT") == "ask" else "ISSUE.md"
+    prepare(task, taskdir, src, workdir, statement=statement)
+    (workdir / "TASK.md").unlink(missing_ok=True)
+    git("add", "-A", cwd=workdir); git("commit", "--quiet", "-m", "the statement alone", cwd=workdir)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTEST_PLUGINS")}
+    window = int(os.environ.get("BENCH_PI_CONTEXT", "60000"))
+    cap = int(window * float(os.environ.get("BENCH_LEARN_SHARE", "0.33")))
+    sessions = workdir.parent / f"{workdir.name}-pi" / "sessions"
+    phases, t = {}, time.time()
+
+    def context_now(since):
+        """The newest learner session's context, from its last assistant turn."""
+        files = sorted(p for p in sessions.glob("*.jsonl") if p.stat().st_mtime >= since) if sessions.exists() else []
+        if not files:
+            return 0
+        ctx = 0
+        for line in open(files[-1], errors="replace"):
+            try:
+                m = (json.loads(line).get("message") or {})
+            except ValueError:
+                continue
+            if m.get("role") == "assistant":
+                u = m.get("usage") or {}
+                ctx = u.get("input", 0) + u.get("cacheRead", 0) + u.get("output", 0)
+        return ctx
+
+    # 1. learn, watched against the cap
+    started = time.time()
+    cmd = agent_cmd(limits, workdir, task, model, LEARNER.format(statement=statement, cap=cap))
+    stopped = False
+    with open(rundir / "sessions.log", "a") as out:
+        proc = subprocess.Popen(cmd, cwd=workdir, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+        while proc.poll() is None:
+            time.sleep(10)
+            if limits.check():
+                break
+            if context_now(started) > cap:
+                stopped = True
+                break
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(30)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+    if stopped or not (workdir / "BRIEF.md").exists():
+        # the same session, resumed with one order: write the brief now
+        limits.run(agent_cmd(limits, workdir, task, model, LEARNER_STOP), workdir,
+                   {**env, "PI_EXTRA_ARGS": "--continue"}, rundir / "sessions.log")
+    brief = (workdir / "BRIEF.md").read_text(errors="replace") if (workdir / "BRIEF.md").exists() else ""
+    (rundir / "BRIEF.md").write_text(brief)
+    # only the brief survives the learner
+    for line in git("status", "--porcelain", "--untracked-files=all", cwd=workdir).splitlines():
+        rel = line[3:].split(" -> ")[-1]
+        if rel == "BRIEF.md":
+            continue
+        if line.startswith("??"):
+            (workdir / rel).unlink(missing_ok=True)
+        else:
+            subprocess.run(["git", "checkout", "--quiet", "HEAD", "--", rel], cwd=workdir, capture_output=True)
+    git("add", "-A", cwd=workdir); git("commit", "--quiet", "--allow-empty", "-m", "the brief", cwd=workdir)
+    phases["learn_seconds"] = round(time.time() - t); t = time.time()
+
+    # 2. act, in a fresh session
+    session_cmd = agent_cmd(limits, workdir, task, model, ACTOR.format(statement=statement, python=task["python"]))
+    limits.run(session_cmd, workdir, env, rundir / "sessions.log")
+    phases["act_seconds"] = round(time.time() - t)
+    return {"work": workdir, "statement": statement, "phases": phases, "learn_cap": cap,
+            "learn_stopped_at_cap": stopped, "brief_lines": len(brief.splitlines())}
+
+
 ARMS = {"plain": run_plain, "engine": run_engine, "staged": run_staged, "tdd": run_tdd,
-        "specloop": run_specloop}
+        "specloop": run_specloop, "learnact": run_learnact}
 
 
 def main():
