@@ -88,6 +88,8 @@ def prepare(task, taskdir, src, workdir, extra=None, statement="ISSUE.md"):
         for name, text in (extra or {}).items():
             (workdir / name).write_text(text)
         harness.init_checkout(workdir)
+        if os.environ.get("BENCH_CODE_MAP") == "1":
+            code_map(workdir)
         return
     shutil.copy(taskdir / "TASK.md", workdir / "TASK.md")
     for rel in task["statement"]:
@@ -103,6 +105,22 @@ def prepare(task, taskdir, src, workdir, extra=None, statement="ISSUE.md"):
         if not (fixtures / pathlib.Path(f).name).exists():
             shutil.copy(src / f, fixtures / pathlib.Path(f).name)
     harness.init_checkout(workdir)
+
+
+def code_map(workdir):
+    """Build the repository's code map with constellation's cartographer and
+    commit it, so an agent starts with the structure instead of reading its way
+    to it. See: arXiv 2609.16936 (a repo map: +2.4 points, 6-8% fewer calls)."""
+    subprocess.run([sys.executable, "-m", "tools.code_map", "build", "--root", str(workdir),
+                    "--artifacts", str(workdir / ".code-map"), "--out", str(workdir / "map")],
+                   cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)}, check=True,
+                   capture_output=True, text=True)
+    shutil.rmtree(workdir / ".code-map", ignore_errors=True)
+    with open(workdir / "TASK.md", "a") as f:
+        f.write("\nA code map of this repository is at map/INDEX.md: where each module, class and "
+                "function is, and why. Start there before reading code.\n")
+    git("add", "-A", cwd=workdir)
+    git("commit", "--quiet", "-m", "the code map", cwd=workdir)
 
 
 REPO_TASK = """# Task
