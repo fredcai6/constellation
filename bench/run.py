@@ -1238,11 +1238,11 @@ LEARNER = """You are the learner for one change to this repository. Your one job
 
 You have a reading budget: about {cap} tokens of context in all. Spend it on what the builder cannot do without, and write BRIEF.md well before it runs out. When it does run out you will be stopped and asked for the brief at once.
 
-BRIEF.md, under about 150 lines:
+BRIEF.md, about 6,000 tokens at most:
 1. What the change is, in three sentences.
-2. Files to change or create, each with what goes in it and why.
-3. Functions, classes and signatures to add or change, with the existing helpers to reuse (path and name).
-4. How the repository's tests run, and which existing tests touch this code.
+2. For each place the change touches: the file path and line range, and the code there QUOTED VERBATIM, then what to change in it. Quote the code; a description of code is no use to the builder.
+3. New functions, classes and files to add, with their signatures, and the existing helpers to call (path, line, and the helper's code quoted).
+4. How the repository's tests run, and the existing tests that touch this code (path and test names).
 5. The order to build it in.
 6. What you are unsure of.
 Your turn ends when BRIEF.md is written."""
