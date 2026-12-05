@@ -284,7 +284,8 @@ def pi_wrapper(workdir, task, model):
     # non-thinking sampling); -budgetN caps each turn's thinking at N tokens
     # (llama.cpp's per-request thinking_budget_tokens). No suffix: the defaults.
     # Dory (the interactive pair's default model) answers to the server's own alias
-    base = "qwen-27b" if model.startswith("qwen-27b") else "local" if model == "dory" else model
+    # a model the bench serves itself (Dory, Ornith) answers to the server's alias
+    base = "qwen-27b" if model.startswith("qwen-27b") else "local" if model in ("dory", "ornith") else model
     mode = model[len("qwen-27b") + 1:] if model.startswith("qwen-27b-") else ""
     entry = {"id": base, "name": model, "reasoning": mode != "nothink" and model != "dory",
              "contextWindow": int(os.environ.get("BENCH_PI_CONTEXT", "60000")),
