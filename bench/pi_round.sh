@@ -49,7 +49,9 @@ for spec in "$@"; do
   i=$((i+1)); echo "chunk $i/$total $spec"
   IFS=: read -r task arm statement model agent <<<"$spec"
   agent=${agent:-pi}
-  marker="$done_dir/$model.$agent.mtp${BENCH_MTP:-0}.$task.$arm.$statement"
+  # the run's controls are part of what makes it a different run
+  tag=$(env | grep -E '^BENCH_(STEER_[A-Z]+|CODE_MAP)=' | grep -v STEER_WINDOW | sort | tr '\n=' '._' | tr -d ' ')
+  marker="$done_dir/$model.$agent.mtp${BENCH_MTP:-0}.$task.$arm.$statement${tag:+.$tag}"
   [ -e "$marker" ] && continue
   # a server that does not come up is removed and started once more after a
   # pause: right after the last run's server, the card can still be freeing
