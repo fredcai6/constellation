@@ -11,8 +11,10 @@ altered, so the session is the same one the hosted model would have had.
 """
 import http.server, json, sys, urllib.error, urllib.request
 
+import os
 UPSTREAM = sys.argv[2] if len(sys.argv) > 2 else "http://localhost:8005"
-MODEL = "qwen-27b"
+# the model name requests are rewritten to; empty leaves the client's own
+MODEL = os.environ.get("BENCH_PROXY_MODEL", "qwen-27b")
 # Optional per-request tuning, so the shared server's own settings stay as they
 # are: the chat template's reasoning effort (xhigh | medium | low; the template
 # defaults to xhigh) and the sampling Qwen's model card gives for thinking mode,
@@ -45,7 +47,8 @@ def fold(body):
         else:
             out.append({**m, "role": role, "content": blocks})
     body["messages"] = out
-    body["model"] = MODEL
+    if MODEL:
+        body["model"] = MODEL
     # Hosted-only request fields the local server has no use for.
     for key in ("context_management", "output_config", "metadata"):
         body.pop(key, None)
@@ -69,7 +72,79 @@ def fold_responses(body):
         items.append(item)
     if items:
         body["input"] = items
-    body["model"] = MODEL
+    if MODEL:
+        body["model"] = MODEL
+    return body
+
+
+# ---------------------------------------------------------------------------
+# Steering a chat-completions agent between learning and acting. Each is off
+# unless its variable is set; all act on the request alone, so any harness that
+# speaks chat completions gets the same treatment.
+#   BENCH_STEER_BUDGET=1      a budget note on the latest message every turn:
+#                             context used of the window, reads so far
+#   BENCH_STEER_SWITCH=R      after R reads with no write yet, the read-only tools
+#                             are withheld and the note says the next action writes
+#   BENCH_STEER_HIDE=k        tool outputs older than the last k are cut to one line
+#   BENCH_STEER_WINDOW=N      the window the note measures against (tokens)
+# See: arXiv 2511.17006 (budget readout), 2601.20886 (keep a floor of reads),
+#   2508.21433 (hiding old tool output)
+STEER_BUDGET = os.environ.get("BENCH_STEER_BUDGET") == "1"
+STEER_SWITCH = int(os.environ.get("BENCH_STEER_SWITCH", "0") or 0)
+STEER_HIDE = int(os.environ.get("BENCH_STEER_HIDE", "0") or 0)
+STEER_WINDOW = int(os.environ.get("BENCH_STEER_WINDOW", "60000") or 60000)
+READ_TOOLS = {"read", "grep", "find", "ls"}
+WRITE_TOOLS = {"write", "edit"}
+
+
+def _calls(messages):
+    """(reads before the first write, whether anything was written yet)."""
+    reads, wrote = 0, False
+    for m in messages:
+        for c in m.get("tool_calls") or []:
+            name = (c.get("function") or {}).get("name", "")
+            args = (c.get("function") or {}).get("arguments", "")
+            if name in WRITE_TOOLS or (name == "bash" and (" > " in args or "cat >" in args or "tee " in args)):
+                wrote = True
+            elif not wrote:
+                reads += 1
+    return reads, wrote
+
+
+def _append_note(messages, note):
+    last = messages[-1]
+    if isinstance(last.get("content"), str):
+        last["content"] = last["content"] + "\n\n" + note
+    elif isinstance(last.get("content"), list):
+        last["content"] = last["content"] + [{"type": "text", "text": note}]
+
+
+def steer(body):
+    """`body` with the budget note, the forced switch and old outputs hidden, as asked."""
+    messages = body.get("messages") or []
+    if not messages or not (STEER_BUDGET or STEER_SWITCH or STEER_HIDE):
+        return body
+    if STEER_HIDE:
+        tools = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+        # in steps of five, so the prompt's prefix (and the server's cache) holds between steps
+        keep_from = len(tools) - STEER_HIDE - (len(tools) - STEER_HIDE) % 5 if len(tools) > STEER_HIDE + 5 else 0
+        for i in tools[:max(0, keep_from)]:
+            text = messages[i].get("content")
+            size = len(text) if isinstance(text, str) else len(json.dumps(text))
+            messages[i]["content"] = f"[output of an earlier tool call, {size} characters, omitted to save context; run it again if you need it]"
+    reads, wrote = _calls(messages)
+    notes = []
+    if STEER_BUDGET:
+        used = sum(len(json.dumps(m.get("content", ""))) for m in messages) // 4
+        notes.append(f"[budget] Context used: about {used:,} of {STEER_WINDOW:,} tokens. "
+                     f"Reads before your first edit: {reads}"
+                     + (f" (write by read {STEER_SWITCH})." if STEER_SWITCH and not wrote else "."))
+    if STEER_SWITCH and not wrote and reads >= STEER_SWITCH:
+        body["tools"] = [t for t in body.get("tools", []) if (t.get("function") or {}).get("name") not in READ_TOOLS]
+        notes.append("[budget] You have read enough to start. Your next action must be an edit or a write; "
+                     "the read tools are withheld until you have written something.")
+    if notes:
+        _append_note(messages, "\n".join(notes))
     return body
 
 
@@ -79,7 +154,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("content-length", 0)))
         try:
-            if self.path.startswith("/v1/messages"):
+            if self.path.startswith("/v1/chat/completions"):
+                data = json.dumps(steer(json.loads(raw))).encode()
+            elif self.path.startswith("/v1/messages"):
                 data = json.dumps(tune(fold(json.loads(raw)))).encode()
             elif self.path.startswith("/v1/responses"):
                 data = json.dumps(tune(fold_responses(json.loads(raw)))).encode()

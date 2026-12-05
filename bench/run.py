@@ -1386,6 +1386,23 @@ def main():
             atexit.register(proxy.terminate)
             time.sleep(1)
         label = a.tier if a.agent == "claude" and not a.model else model.replace(".", "")
+        # steering a Pi run between learning and acting goes through the proxy,
+        # and the run's name says which controls were on
+        steer = {k[len("BENCH_STEER_"):].lower(): v for k, v in os.environ.items()
+                 if k.startswith("BENCH_STEER_") and k != "BENCH_STEER_WINDOW" and v}
+        if steer and a.agent == "pi":
+            label += "-steer-" + "-".join(f"{k}{'' if v == '1' else v}" for k, v in sorted(steer.items()))
+            import socket, atexit
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0)); sport = sock.getsockname()[1]
+            upstream = os.environ.get("BENCH_PI_BASE", "http://localhost:8005/v1").removesuffix("/v1")
+            sproxy = subprocess.Popen([sys.executable, "-m", "bench.local_proxy", str(sport), upstream, ""],
+                                      cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      env={**os.environ, "BENCH_PROXY_MODEL": "",
+                                           "BENCH_STEER_WINDOW": os.environ.get("BENCH_PI_CONTEXT", "60000")})
+            atexit.register(sproxy.terminate)
+            os.environ["BENCH_PI_BASE"] = f"http://127.0.0.1:{sport}/v1"
+            time.sleep(1)
         run_id = f"{a.task}-{a.arm}-{label}-{started:%Y%m%dT%H%M%S}-{os.getpid() % 1000:03d}"
         rundir = out / run_id
         rundir.mkdir(parents=True)
@@ -1413,6 +1430,7 @@ def main():
                "budget_usd": a.budget_usd, "timeout_seconds": a.timeout, **got,
                "sessions_on_installed_engine": foreign,
                "usage_waited_seconds": getattr(limits, "waited", 0),
+               "steer": {k: v for k, v in os.environ.items() if k.startswith("BENCH_STEER_")},
                **measure.summarise(workdir, task.get("leak-patterns", []), a.agent, started)}
 
     if task.get("kind") == "repo":
