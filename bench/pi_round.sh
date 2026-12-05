@@ -27,7 +27,7 @@ start_server() {
     -v /mnt/data/models:/models:ro -p 127.0.0.1:$port:8005 ${BENCH_IMAGE:-docker-llm:latest} \
     --host 0.0.0.0 --port 8005 --model /models/gguf/$model_file --device ROCm0 \
     --alias local --ctx-size $ctx --n-gpu-layers 999 --flash-attn on --parallel 1 --jinja \
-    --cache-type-k q8_0 --cache-type-v q8_0 \
+    --cache-type-k q8_0 --cache-type-v q8_0 ${BENCH_SERVER_EXTRA:-} \
     ${BENCH_MTP:+--spec-type draft-mtp --spec-draft-n-max ${BENCH_MTP}} >/dev/null || return 1
   for _ in $(seq 120); do curl -sf localhost:$port/health >/dev/null && return 0; sleep 5; done
   docker logs --tail 30 $name; return 1
