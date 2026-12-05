@@ -14,7 +14,8 @@
 # or codex (through bench/local_proxy.py). See pi_wrapper for the labels.
 set -u
 out=$1; cache=$2; shift 2
-port=18110; name=bench-pi-qwen-$$
+# a port of its own, so two rounds on the card at once do not collide
+port=$(( 18110 + $$ % 800 )); name=bench-pi-qwen-$$
 done_dir=$out/.pi-round-done; mkdir -p "$done_dir"
 ctx=${BENCH_CTX:-131072}
 model_file=${BENCH_MODEL_FILE:-Qwen3.8-27B-Q4_K_M.gguf}
