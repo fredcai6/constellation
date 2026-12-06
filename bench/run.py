@@ -357,6 +357,40 @@ def pi_wrapper(workdir, task, model):
     return str(path)
 
 
+RESUME_AFTER_CUT = """Your last turn ran out of room before you acted. Do not restate your analysis. Make your next action a concrete step: an edit, a new file, or running the tests. Then carry on until the task is done."""
+
+
+# [resume-cut-turn]
+# Rationale: in print mode Pi ends the session when a turn stops on "length",
+#   and most failed local-model runs this week were exactly that: a turn of
+#   deliberation cut off mid-thought and the whole run lost with nothing
+#   written (Dory, Ornith, early Qwen; 2026-12-03..06). A person interrupted
+#   mid-sentence is asked to get on with it, not sent home. The session is
+#   resumed with one order, up to three times, while the run has time left.
+def resume_cut_turns(limits, workdir, task, model, rundir, most=3):
+    """Resume the run's newest Pi session while its last turn stopped on length."""
+    sessions = workdir.parent / f"{workdir.name}-pi" / "sessions"
+    done = 0
+    for _ in range(most):
+        files = sorted(sessions.glob("*.jsonl"), key=lambda p: p.stat().st_mtime) if sessions.exists() else []
+        if not files or limits.check():
+            break
+        last = None
+        for line in open(files[-1], errors="replace"):
+            try:
+                m = json.loads(line).get("message") or {}
+            except ValueError:
+                continue
+            if m.get("role") == "assistant":
+                last = m
+        if not last or last.get("stopReason") != "length":
+            break
+        done += 1
+        limits.run(agent_cmd(limits, workdir, task, model, RESUME_AFTER_CUT), workdir,
+                   {**os.environ, "PI_EXTRA_ARGS": "--continue"}, rundir / "sessions.log")
+    return done
+
+
 def agent_cmd(limits, workdir, task, model, brief):
     """The command for one session of `brief` in `workdir`, in the run's harness."""
     if limits.agent == "codex":
@@ -496,7 +530,8 @@ def run_plain(task, taskdir, src, workdir, model, limits, rundir):
                "--append-system-prompt", harness.HEADLESS,
                "--setting-sources", "project", "--strict-mcp-config"]
     limits.run(cmd, workdir, dict(os.environ), rundir / "sessions.log")
-    return {"work": workdir, "conductor_sessions": 1,
+    resumed = resume_cut_turns(limits, workdir, task, model, rundir) if limits.agent == "pi" else 0
+    return {"work": workdir, "conductor_sessions": 1, "resumed_after_cut_turn": resumed,
             "statement": "ASK.md" if os.environ.get("BENCH_STATEMENT") == "ask" else "ISSUE.md"}
 
 
