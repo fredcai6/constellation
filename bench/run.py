@@ -1309,6 +1309,12 @@ ACTOR = """You are the builder of one change to this repository. {statement} say
 
 Build the change, add tests for it with the repository's other tests, keep the docs it makes stale up to date, and run the whole test suite with `{python} -m pytest -q` before you finish. Do not commit. Your turn ends when the change is built and the suite passes."""
 
+# The guard: the brief is a colleague's reading, and it can be wrong. Before
+# building, the builder holds it against the statement, which is the authority.
+ACTOR_GUARD = """
+
+Before you build, check the brief against {statement}. Go through {statement} one requirement at a time and find where the brief covers it. Where the brief leaves a requirement out, or says something {statement} does not (a different name, behaviour, case or rule), {statement} is right: read the code yourself for that part and build to {statement}. Write the requirements the brief missed or got wrong at the end of BRIEF.md under "Checked against {statement}" before you start building."""
+
 
 def run_learnact(task, taskdir, src, workdir, model, limits, rundir):
     """Learn, then act: a learner with a capped reading budget writes BRIEF.md;
@@ -1385,11 +1391,40 @@ def run_learnact(task, taskdir, src, workdir, model, limits, rundir):
     phases["learn_seconds"] = round(time.time() - t); t = time.time()
 
     # 2. act, in a fresh session
-    session_cmd = agent_cmd(limits, workdir, task, model, ACTOR.format(statement=statement, python=task["python"]))
+    guard = os.environ.get("BENCH_LEARN_GUARD") == "1"
+    order = ACTOR + (ACTOR_GUARD if guard else "")
+    session_cmd = agent_cmd(limits, workdir, task, model, order.format(statement=statement, python=task["python"]))
     limits.run(session_cmd, workdir, env, rundir / "sessions.log")
     phases["act_seconds"] = round(time.time() - t)
-    return {"work": workdir, "statement": statement, "phases": phases, "learn_cap": cap,
+    if guard and (workdir / "BRIEF.md").exists():
+        (rundir / "BRIEF.checked.md").write_text((workdir / "BRIEF.md").read_text(errors="replace"))
+    return {"work": workdir, "statement": statement, "phases": phases, "learn_cap": cap, "guard": guard,
             "learn_stopped_at_cap": stopped, "brief_lines": len(brief.splitlines())}
+
+
+def clear_workdirs(workdir):
+    """Remove a recorded run's working directories under --work (the checkout,
+    its Pi state, an engine copy): /tmp is a RAM disk with a per-user quota, and
+    408 of them left behind filled it and failed later runs (2026-12-07). The
+    record already holds the work, the sessions and the scores. Engine copies
+    are read-only, so each entry is made writable before it goes."""
+    def writable(func, path, _exc):
+        os.chmod(path, 0o700); func(path)
+    for d in workdir.parent.glob(f"{workdir.name}*"):
+        if d.name != workdir.name and not d.name.startswith(workdir.name + "-"):
+            continue
+        if d.is_dir() and not d.is_symlink():
+            for sub in d.rglob("*"):
+                if sub.is_dir() and not sub.is_symlink():
+                    try:
+                        os.chmod(sub, 0o700)
+                    except OSError:
+                        pass
+            try:
+                shutil.rmtree(d, onexc=writable)
+            except OSError as e:
+                # a root-owned leftover (a container's mount point) stays; the record must not fail over it
+                print(f"could not clear {d}: {e}", file=sys.stderr)
 
 
 ARMS = {"plain": run_plain, "engine": run_engine, "staged": run_staged, "tdd": run_tdd,
@@ -1459,6 +1494,8 @@ def main():
             atexit.register(sproxy.terminate)
             os.environ["BENCH_PI_BASE"] = f"http://127.0.0.1:{sport}/v1"
             time.sleep(1)
+        if a.arm == "learnact" and os.environ.get("BENCH_LEARN_GUARD") == "1":
+            label += "-guard"
         run_id = f"{a.task}-{a.arm}-{label}-{started:%Y%m%dT%H%M%S}-{os.getpid() % 1000:03d}"
         rundir = out / run_id
         rundir.mkdir(parents=True)
@@ -1470,9 +1507,16 @@ def main():
                         ignore=shutil.ignore_patterns("__pycache__", ".git", ".worktrees"))
         if (workdir / ".agent-work").exists():
             shutil.copytree(workdir / ".agent-work", rundir / "agent-work-root", symlinks=True)
-        logs = (measure.codex_transcripts(workdir, started) if a.agent == "codex"
-                else measure.pi_transcripts(workdir) if a.agent == "pi"
-                else measure.transcripts(workdir))
+        if a.agent == "pi":
+            # the record keeps its own copy of the Pi sessions: the working
+            # directory beside them is removed once the run is recorded
+            pisess = workdir.parent / f"{workdir.name}-pi" / "sessions"
+            if pisess.exists():
+                shutil.copytree(pisess, rundir / "pi-sessions")
+            logs = sorted(str(p) for p in (rundir / "pi-sessions").glob("**/*.jsonl"))
+        else:
+            logs = (measure.codex_transcripts(workdir, started) if a.agent == "codex"
+                    else measure.transcripts(workdir))
         (rundir / "transcripts.txt").write_text("\n".join(logs) + "\n")
         # every session of an engine run should have used the run's own engine copy
         foreign = sum(1 for p in logs if str(INSTALLED_ENGINE) in open(p, errors="replace").read()
@@ -1488,6 +1532,8 @@ def main():
                "usage_waited_seconds": getattr(limits, "waited", 0),
                "steer": {k: v for k, v in os.environ.items() if k.startswith("BENCH_STEER_")},
                **measure.summarise(workdir, task.get("leak-patterns", []), a.agent, started)}
+        if a.agent == "pi":
+            clear_workdirs(workdir)
 
     if task.get("kind") == "repo":
         rec["repo_score"] = score_repo.score(task, taskdir, rundir / "work")
