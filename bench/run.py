@@ -286,8 +286,8 @@ def pi_wrapper(workdir, task, model):
     # Dory (the interactive pair's default model) answers to the server's own alias
     # a model the bench serves itself (Dory, Ornith) answers to the server's alias
     # the label is a known model name, then an optional mode suffix (-medium, -budgetN, ...)
-    known = next((k for k in ("qwen-27b", "dory", "ornith") if model == k or model.startswith(k + "-")), None)
-    base = {"qwen-27b": "qwen-27b", "dory": "local", "ornith": "local"}.get(known, model)
+    known = next((k for k in ("qwen-27b", "qwen4", "dory", "ornith") if model == k or model.startswith(k + "-")), None)
+    base = {"qwen-27b": "qwen-27b", "qwen4": "local", "dory": "local", "ornith": "local"}.get(known, model)
     mode = model[len(known) + 1:] if known and model != known else ""
     entry = {"id": base, "name": model, "reasoning": mode != "nothink" and known != "dory",
              "contextWindow": int(os.environ.get("BENCH_PI_CONTEXT", "60000")),
