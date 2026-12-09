@@ -1537,6 +1537,13 @@ def main():
         if a.agent == "pi":
             clear_workdirs(workdir)
 
+    if a.agent == "pi" and not rec.get("tool_calls_total"):
+        # a model that never made a call did not attempt the task (every request
+        # refused: Qwen4 and an effort its template lacks, 2026-12-09); the run is
+        # kept for its logs but is no result, and it fails so the round redoes it
+        json.dump(rec, open(rundir / "record.json", "w"), indent=1)
+        print(f"no tool calls: {run_id} is not a result; see {rundir}/sessions.log", file=sys.stderr)
+        sys.exit(3)
     if task.get("kind") == "repo":
         rec["repo_score"] = score_repo.score(task, taskdir, rundir / "work")
         rec["task_commit"] = task["base"]
