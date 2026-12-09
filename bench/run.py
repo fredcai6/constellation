@@ -295,7 +295,9 @@ def pi_wrapper(workdir, task, model):
              # a test writer's turn ran out mid-file and Pi ended the session
              "maxTokens": int(os.environ.get("BENCH_PI_MAX_TOKENS", "32768"))}
     thinking_sampling = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
-    if mode in ("medium", "low"):
+    # Qwen4's template takes low / high / xhigh and refuses "medium", which is
+    # what Pi asks for when the label sets no effort (2026-12-09)
+    if mode in ("medium", "low", "high", "xhigh"):
         entry["samplingParams"] = thinking_sampling
         entry["compat"] = {"thinkingFormat": "chat-template", "chatTemplateKwargs": {"reasoning_effort": mode}}
     elif mode == "nothink":
