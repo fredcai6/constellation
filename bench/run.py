@@ -1146,13 +1146,26 @@ def interview(task, taskdir, workdir, model, limits, rundir, session, most=10):
             cmd = ["codex", "exec", "-m", model, "--ignore-user-config", "--skip-git-repo-check",
                    "--sandbox", "read-only", "-o", str(out),
                    PRINCIPAL.format(issue=issue, interview=so_far, question=question)]
-            if limits.agent != "codex":
+            # [stand-in-in-run-harness]
+            # Rationale: a Pi run's model label (qwen4-high) means nothing to
+            #   Claude Code; the stand-in went to `claude -p --model qwen4-high`
+            #   and all ten answers of the first Pi interview were its error
+            #   string (story-exposure, 2026-12-13). A Pi run's stand-in is a Pi
+            #   session on the same model, writing its answer to a file.
+            if limits.agent == "pi":
+                cmd = agent_cmd(limits, workdir, task, model,
+                                cmd[-1] + f"\n\nWrite your answer, and nothing else, to {out}. "
+                                "Change no other file.")
+            elif limits.agent != "codex":
                 cmd = ["sh", "-c", 'claude -p "$1" --model "$2" --setting-sources project '
                        '--strict-mcp-config --output-format text > "$3"', "owner",
                        cmd[-1], model, str(out)]
             env = {**os.environ, **(local_env() if limits.agent == "local" else {})}
             limits.run(cmd, tmp, env, rundir / "principal.log")
             answer = out.read_text(errors="replace").strip() if out.exists() else ""
+        # an interview with no owner on the other end measures nothing: stop the run
+        if not answer:
+            raise RuntimeError(f"the owner's stand-in gave no answer to Q{asked + 1}; see principal.log")
         asked += 1
         with open(log, "a") as f:
             f.write(f"## Q{asked}\n{question}\n\n**Owner:** {answer or '(no answer)'}\n\n")
