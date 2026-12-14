@@ -1123,21 +1123,33 @@ THE QUESTION:
 {question}"""
 
 
-def interview(task, taskdir, workdir, model, limits, rundir, session, most=10):
+# [interview-converges]
+# Rationale: the 10-question cap was arbitrary, and tennis hit it with a detail
+#   still open (2026-12-14). What matters is where the interview stops on its own
+#   and how much of it was over-specification: questions the owner had no view on.
+#   The cap is a safety stop now (BENCH_INTERVIEW_MOST, default 40) and the record
+#   says whether the interrogator wrote DONE or the cap ended it.
+UNDECIDED = re.compile(r"(have not|haven't|not yet) decided|not decided|choose what fits|your call|up to you", re.I)
+
+
+def interview(task, taskdir, workdir, model, limits, rundir, session, most=None):
     """An interrogator asks the owner's stand-in one question at a time.
 
     The stand-in holds the full statement and answers only what is asked; the
     interrogator, in the checkout with the thin ask, never sees it. Returns
     the number of questions asked; INTERVIEW.md holds the transcript."""
     issue = (taskdir / "ISSUE.md").read_text()
-    log, asked = workdir / "INTERVIEW.md", 0
+    most = most or int(os.environ.get("BENCH_INTERVIEW_MOST", "40"))
+    log, asked, ended, per = workdir / "INTERVIEW.md", 0, "cap", []
     for _ in range(most):
+        t0 = time.time()
         q = workdir / "QUESTION.md"
         q.unlink(missing_ok=True)
         session(INTERROGATOR)
         question = q.read_text(errors="replace").strip() if q.exists() else ""
         q.unlink(missing_ok=True)
         if not question or question.upper().startswith("DONE"):
+            ended = "done" if question else "no question"
             break
         so_far = log.read_text() if log.exists() else "(none yet)"
         # inside the checkout, so the stand-in's session is counted with the run's
@@ -1167,9 +1179,11 @@ def interview(task, taskdir, workdir, model, limits, rundir, session, most=10):
         if not answer:
             raise RuntimeError(f"the owner's stand-in gave no answer to Q{asked + 1}; see principal.log")
         asked += 1
+        per.append({"seconds": round(time.time() - t0), "undecided": bool(UNDECIDED.search(answer)),
+                    "question_chars": len(question), "answer_chars": len(answer)})
         with open(log, "a") as f:
             f.write(f"## Q{asked}\n{question}\n\n**Owner:** {answer or '(no answer)'}\n\n")
-    return asked
+    return asked, {"ended": ended, "cap": most, "undecided": sum(q["undecided"] for q in per), "per_question": per}
 
 
 def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
@@ -1221,9 +1235,9 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
                                capture_output=True)
 
     # 0. an interview with the owner's stand-in, where asked for
-    asked = 0
+    asked, interview_info = 0, None
     if mode == "interview":
-        asked = interview(task, taskdir, workdir, model, limits, rundir, session)
+        asked, interview_info = interview(task, taskdir, workdir, model, limits, rundir, session)
         keep_only(["INTERVIEW.md"])
         commit("the interview")
         phases["interview_seconds"] = round(time.time() - t); t = time.time()
@@ -1297,7 +1311,7 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
         shutil.copytree(hidden, rundir / "intent-tests")
     score = lambda g: f"{sum(g.values())}/{len(g)}"
     return {"work": workdir, "statement": statement if mode != "interview" else "ASK.md+interview",
-            "questions": asked, "phases": phases, "clauses": len(clauses),
+            "questions": asked, "interview": interview_info, "phases": phases, "clauses": len(clauses),
             "intent": {"at_base": score(at_base), "after_build": score(after_build),
                        "after_gate": score(after_gate), "after_review": score(after_review)},
             "gate_returned": gaps, "review_items": len(found)}

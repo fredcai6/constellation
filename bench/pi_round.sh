@@ -63,7 +63,7 @@ for spec in "$@"; do
   IFS=: read -r task arm statement model agent <<<"$spec"
   agent=${agent:-pi}
   # the run's controls are part of what makes it a different run
-  tag=$(env | grep -E '^BENCH_(STEER_[A-Z]+|CODE_MAP|PI_MAX_TOKENS|REPEAT|MODEL_FILE|IMAGE|NGL|LEARN_GUARD|LEARN_SHARE)=' | grep -v STEER_WINDOW | sort | tr '\n=' '._' | tr -d ' ')
+  tag=$(env | grep -E '^BENCH_(STEER_[A-Z]+|CODE_MAP|PI_MAX_TOKENS|REPEAT|MODEL_FILE|IMAGE|NGL|LEARN_GUARD|LEARN_SHARE|INTERVIEW_MOST)=' | grep -v STEER_WINDOW | sort | tr '\n=' '._' | tr -d ' ')
   marker="$done_dir/$model.$agent.mtp${BENCH_MTP:-0}.$task.$arm.$statement${tag:+.$tag}"
   [ -e "$marker" ] && continue
   # a server that does not come up is removed and started once more after a
