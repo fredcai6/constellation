@@ -2,7 +2,7 @@
 skill bundle into the host's flat skill directory. Nothing more.
 
 The repo is born bundle-shaped -- skills/, assemblies/, standards/, engine/,
-tools/ and spine are already exactly the shape an install needs, so installing is
+tools/, profiles.toml and spine are already exactly the shape an install needs, so installing is
 copying directories, verbatim, preserving every internal repo-relative path
 (a form's `skills/...` reference, `assemblies/<name>` lookups in run.py).
 Wanting to rewrite a path inside a copied file is a sign repo shape and
@@ -45,6 +45,7 @@ def _plan(dest):
             (ROOT / "engine", dest / "engine", "engine"),
             (ROOT / "tools", dest / "tools", "tools"),
             (ROOT / "spine", dest / "spine", "spine"),
+            (ROOT / "profiles.toml", dest / "profiles.toml", "profiles.toml"),
             (ROOT / "constellation.toml", dest / "constellation.toml", "constellation.toml")]
     for bundle in sorted((ROOT / "skills").iterdir()):
         if bundle.is_dir():

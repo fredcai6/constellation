@@ -200,6 +200,12 @@ is joint. Coining a synonym for a term below is a defect.
   generated from journals, never stored.
 - **model tier** — a logical dispatch weight (`light | standard | heavy`) named by assemblies
   and gate specs; the command palette maps it to a concrete runner.
+- **model profile** — one row of `profiles.toml`: what the workflow assumes about a model,
+  keyed by model id and so the same in every repository and under every harness. Distinct
+  from a model tier, which a repository maps to a model. `spine profile <model>` prints it.
+- **work package** — the work handed to one builder in one go. Its size is the builder's
+  model profile's `work-package-hours`, in hours a competent engineer would take: a guess
+  set by hand. Whoever cuts the work cuts to the builder's figure, not their own.
 - **conductor** — the one persistent agent of an assembly; pumps its interior mechanically,
   judges only at transitions.
 - **role** — who fills a step: a step's own `filler` field, the bare `conductor` unwrapped to

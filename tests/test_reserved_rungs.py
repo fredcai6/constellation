@@ -19,6 +19,7 @@ See: issue166
 import json
 import pathlib
 import subprocess
+import tomllib
 
 from engine import cli, journal, run as runmod
 from test_nesting import (
@@ -220,6 +221,62 @@ def test_a_reservation_whose_anchor_lands_in_a_different_gate_than_the_first_sti
     text = parents_path.read_text() if parents_path.exists() else ""
     assert "lands-on-gate-two" not in text
     assert runmod.state(wid)["current"]["form"] == "forms/CLOSE.toml"
+
+
+# -- an unlanded reservation is said at close, and still refuses nothing -----
+
+
+def test_the_close_room_names_a_reserved_rung_no_gate_landed_and_close_journals_it(
+        workdir, capsys):
+    wid = "issue169"
+    _open_and_reserve(wid, "169", "never-lands")
+    _drive_to_first_gate(wid)
+    _dispatch_and_close_child(wid, "g1")
+    _fill_gate_transition(wid)
+    cli.main([wid, "submit"])
+    assert runmod.state(wid)["current"]["form"] == "forms/CLOSE.toml"
+    capsys.readouterr()
+
+    cli.main([wid])
+    room = capsys.readouterr().out
+    assert "reserved rung not landed: never-lands (under %s)" % PARENT in room
+
+    assert cli._unlanded_rungs(wid) == [("never-lands", (PARENT,))]
+
+    _fill(_response(wid), 'disposition = "done"\nresidue = "waived: none"\n')
+    cli.main([wid, "submit"])
+    cli.main([wid, "close"])  # must not raise: the line reports, it does not refuse
+    capsys.readouterr()
+
+    archived = workdir / ".agent-work" / "archive" / wid / "journal.toml"
+    entries = (tomllib.loads(archived.read_text()).get("entry", [])
+               if archived.exists() else journal.read(wid))
+    notes = [e for e in entries
+             if e.get("kind") == "note" and e.get("about") == "rungs"]
+    assert len(notes) == 1 and "never-lands" in notes[0]["text"]
+
+
+def test_a_landed_reservation_is_not_named_in_the_close_room(workdir, capsys):
+    wid = "issue166"
+    _open_and_reserve(wid, "166", "gate-lands-its-own-rung")
+    _drive_to_first_gate(wid)
+    cli.main(["open", "run-a-gate", "--parent", wid, "--step", "g1"])
+    child_wid = f"{wid}.g1"
+    pathlib.Path("new_thing.py").write_text(
+        "# [gate-lands-its-own-rung]\ndef land_it():\n    pass\n")
+    _fill_implement(child_wid, "g1")
+    cli.main([child_wid, "submit"])
+    _dispatch_review(child_wid)
+    _fill_gate_close(child_wid)
+    cli.main([child_wid, "submit"])
+    cli.main([child_wid, "close"])
+    _fill_gate_transition(wid)
+    cli.main([wid, "submit"])
+    capsys.readouterr()
+
+    cli.main([wid])
+    assert "reserved rung not landed" not in capsys.readouterr().out
+    assert cli._unlanded_rungs(wid) == []
 
 
 # -- the field itself: structured data, not prose, and optional -------------

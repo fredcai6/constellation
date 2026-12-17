@@ -896,6 +896,18 @@ def lingering(children):
         "and a child whose run is still open is never listed.", indent="  "), ""])
 
 
+def unlanded_rungs(rungs):
+    """Reserved anchors with no `map/parents.jsonl` row, said in the close room."""
+    lines = [f"  reserved rung not landed: {anchor} (under {' '.join(parents) or 'no parent'})"
+             for anchor, parents in rungs]
+    return "\n".join(lines + [_para(
+        "The spec reserved each anchor above for code this run would write, and "
+        "no gate landed it: no line in the tree holds its bracketed id, so its "
+        "map/parents.jsonl row was never written. Either put the anchor on the "
+        "definition that carries that purpose and add its row before you close, "
+        "or say in the close form why the rung was dropped.", indent="  "), ""])
+
+
 def filler_done(step_id):
     """What a spawned form filler reads once its own step has submitted."""
     return _para(f"Your step is done: {step_id} is submitted, and it was the "

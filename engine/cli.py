@@ -23,6 +23,7 @@ from engine import checks as checkrun
 from engine import drops as dropsmod
 from engine import forms
 from engine import journal
+from engine import profiles
 from engine import render
 from engine import review_yield
 from engine import run as runmod
@@ -59,6 +60,10 @@ spine open <assembly> --parent <id> --row <row-id>     open an excursion from
     it completes no step. Assemblies: find-prior-art, build-a-prototype,
     draw-a-picture
 spine                               every open run
+spine profile <model> [<field>]     what the workflow assumes about a model
+    (profiles.toml): how much work to hand it in one package. <model> is a
+    model id, or a role or tier from this repository's constellation.toml.
+    With <field>, print that one value alone
 spine <work-id> trace               this run and its children, as one timeline
 spine <work-id> trace --yield       ... plus the review yield: rounds per
     seam, findings per round, how each was called"""
@@ -2237,6 +2242,10 @@ def cmd_status(argv):
     lingering = _lingering_children(wid)
     if lingering:
         print(render.lingering(lingering))
+    if st["open"] and (st["awaiting_close"] or (st.get("current") or {}).get("terminal")):
+        unlanded = _unlanded_rungs(wid)
+        if unlanded:
+            print(render.unlanded_rungs(unlanded))
     if not st["open"] or st["awaiting_close"]:
         print(render.status(st, {}, "", position=runmod.position(st, None),
                             onward_to=_onward(st)))
@@ -4236,6 +4245,31 @@ def _land_reserved_rungs(wid, worktree):
     _git(worktree, "add", "--", "map/parents.jsonl")
 
 
+# [unlanded-rungs-are-said]
+# Rationale: a reservation whose anchor never lands writes no row and refuses
+#   nothing (`[rungs-are-transcribed-not-authored-early]`), which is right
+#   for a gate. But nothing said so either, and two story_time runs closed
+#   with a reserved rung missing from both the code and `map/parents.jsonl`:
+#   the implementer had named its anchors something else, and the chain of
+#   purpose the spec climbed ended one rung short with no one told. So the
+#   close room names each reserved anchor that still has no row, while a
+#   gate can still land it, and close journals what was left. Still a
+#   secretary: it reports, the conductor decides, nothing is refused.
+# Rejected: saying it in every gate's adjudication room. A reservation meant
+#   for gate three is unlanded at gates one and two by design, so the line
+#   would be noise on every gate but the last.
+def _unlanded_rungs(wid):
+    """`[(anchor id, (parent id, ...)), ...]` for each anchor this run
+    reserved that `map/parents.jsonl` in its worktree carries no row for. A
+    run with no worktree, or no reservation, reads as none."""
+    reserved = _reserved_rungs(wid)
+    worktree = (runmod.state(wid) or {}).get("worktree", "")
+    if not reserved or not worktree:
+        return []
+    have = _parents_jsonl_ids(pathlib.Path(worktree) / "map" / "parents.jsonl")
+    return [(anchor, parent_ids) for anchor, parent_ids in reserved if anchor not in have]
+
+
 def _commit_gate(wid, asm, step):
     """One commit for the gate that just advanced: staged against the run's
     own worktree, on its own branch, the message naming the gate, carrying
@@ -6007,6 +6041,12 @@ def cmd_close(argv):
         pr_url = _publish(wid, top, st, str(fields.get("disposition") or ""))
     summary = _summary(st)
     decision = _last_decision(st, asm)
+    for anchor, parent_ids in _unlanded_rungs(wid):
+        journal.append(wid, "note", id=f"n{secrets.token_hex(2)}",
+                       kind_detail="observation", about="rungs",
+                       text=f"reserved rung {anchor} (under "
+                            f"{' '.join(parent_ids) or 'no parent'}) never landed: "
+                            "no map/parents.jsonl row was written for it")
     journal.append(wid, "closed", fields=fields, summary=summary, decision=decision)
     if st.get("parent") and st.get("parent_step"):
         # `journal.unbound()`: `st["parent"]` is this closing run's own
@@ -6151,12 +6191,53 @@ def _opt(argv, name):
     return argv[argv.index(name) + 1] if name in argv else None
 
 
+# [profile-verb]
+# Rationale: whoever cuts work for a builder needs the builder's figure, and
+#   often knows the builder only as a role or a tier. A role or tier is
+#   resolved through the palette of the repository the command runs in, the
+#   same lookup a dispatch makes, so the answer is for the model that will
+#   actually run. The verb needs no run: a skill, a script and another
+#   harness all ask the same way.
+def cmd_profile(argv):
+    """`spine profile <model> [<field>]`: the profile row for a model id, a
+    role or a tier. A model no row matches is refused."""
+    if not argv or len(argv) > 2:
+        raise SystemExit(render.refusal("profile", "takes a model id, a role or a tier",
+                                        escape="spine profile <model> [<field>]"))
+    asked = argv[0]
+    palette = _palette()
+    tier = palette.get("roles", {}).get(asked, asked)
+    model = palette.get("models", {}).get(tier, asked)
+    row, pattern = profiles.lookup(model)
+    if row is None:
+        raise SystemExit(render.refusal(
+            "profile", f"no profile matches the model {model!r}",
+            escape=f"add a row for it to {profiles.PATH}"))
+    values = {k: v for k, v in row.items() if k not in ("name", "match")}
+    if len(argv) == 2:
+        if argv[1] not in values:
+            raise SystemExit(render.refusal(
+                "profile", f"the profile for {model!r} has no field {argv[1]!r}",
+                escape="fields: " + ", ".join(sorted(values))))
+        print(values[argv[1]])
+        return 0
+    rows = [("model", model + (f" (from {asked})" if asked != model else "")),
+            ("profile", f"{row.get('name', '(unnamed)')}, matched {pattern}")]
+    rows += [(k, str(v)) for k, v in values.items()]
+    width = max(len(k) for k, _ in rows)
+    for k, v in rows:
+        print(f"{k.ljust(width)}  {v}")
+    return 0
+
+
 def main(argv=None):
     argv = list(argv if argv is not None else sys.argv[1:])
     if not argv:
         return cmd_ledger()
     if argv[0] == "open":
         return cmd_open(argv[1:])
+    if argv[0] == "profile":
+        return cmd_profile(argv[1:])
     if argv[0] in ("-h", "--help", "help"):
         print(USAGE)
         return 0
