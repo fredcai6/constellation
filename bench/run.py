@@ -12,7 +12,7 @@ it cost (wall time, dollars, tokens, tool calls, by role) and what it earned
 (per-stage test counts). The final working directory is kept beside it, so a
 score can be re-derived without running the model again.
 """
-import argparse, datetime, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time, tomllib
+import argparse, datetime, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time, tomllib, types
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -28,7 +28,8 @@ def task_dir(name):
     return here if here.exists() else PRIVATE_TASKS / name
 
 from evals import harness
-from bench import cover_mal, measure, score_mal, score_repo, trace as tracemod
+from bench import cover_mal, measure, roles as rolesmod, score_mal, score_repo, slices as slicesmod, trace as tracemod
+from engine import profiles
 
 SCORERS = {"mal": score_mal.score}
 TOOLS = ["--allowedTools", "Bash", "Read", "Write", "Edit"]
@@ -146,11 +147,14 @@ class Limits:
     def __init__(self, workdir, budget_usd, timeout, agent="claude", since=None):
         self.workdir, self.budget, self.deadline = workdir, budget_usd, time.time() + timeout
         self.agent, self.since, self.hit = agent, since, ""
+        # every harness the run has started a session in: the run's own, and a
+        # role's where the role table puts it on another model
+        self.agents = {agent}
 
     def check(self):
         if time.time() > self.deadline:
             self.hit = "wall-time limit"
-        elif measure.cost_so_far(self.workdir, self.agent, self.since) > self.budget:
+        elif measure.cost_so_far(self.workdir, sorted(self.agents), self.since) > self.budget:
             self.hit = "budget"
         return self.hit
 
@@ -325,7 +329,7 @@ def pi_wrapper(workdir, task, model):
     shell.chmod(0o755)
     # Compaction starts while a whole turn's output still fits: with the default
     # 16k reserve a small window ran out mid-turn, and in print mode Pi's overflow
-    # recovery ends the run (Dory at 54k, 2026-12-04).
+    # recovery stops the whole run (Dory at 54k, 2026-12-04).
     max_out = int(os.environ.get("BENCH_PI_MAX_TOKENS", "32768"))
     (pidir / "agent" / "settings.json").write_text(json.dumps({
         "shellPath": str(shell),
@@ -391,6 +395,27 @@ def resume_cut_turns(limits, workdir, task, model, rundir, most=3):
         limits.run(agent_cmd(limits, workdir, task, model, RESUME_AFTER_CUT), workdir,
                    {**os.environ, "PI_EXTRA_ARGS": "--continue"}, rundir / "sessions.log")
     return done
+
+
+# The run's role table (`--roles`): role -> model id. Empty: every role runs on
+# the run's own model.
+ROLES = {}
+
+
+def role_cmd(limits, workdir, task, model, role, brief):
+    """The command for one session of `brief` by `role`, on the model the role
+    table gives it and the harness that runs that model."""
+    agent, role_model = rolesmod.resolve(ROLES, role, limits.agent, model)
+    # [claude-unsandboxed]
+    # Rationale: a repo task's answer is on this machine, in the source
+    #   repository's later commits. Codex and Pi sessions run in a sandbox that
+    #   covers it (`hidden_from`); a Claude Code session here has no such
+    #   sandbox, so a role moved onto one by the table could read the answer.
+    if agent == "claude" and limits.agent != "claude" and (task or {}).get("kind") == "repo":
+        raise SystemExit(f"role {role!r} is on {role_model!r}, which runs in Claude Code, and the bench has no "
+                         "sandbox for Claude Code on a repo task: put the role on a Codex or local model")
+    limits.agents.add(agent)
+    return agent_cmd(types.SimpleNamespace(agent=agent), workdir, task, role_model, brief)
 
 
 def agent_cmd(limits, workdir, task, model, brief):
@@ -1061,7 +1086,7 @@ SPEC_WRITER = """You are the spec-writer for one change to this repository. Your
 
 SPEC.md has these sections:
 1. Problem: why the change is needed, in two to five sentences.
-2. Clauses: every behaviour the change must have, one numbered clause each (S1, S2, ...). A clause is one checkable statement: given this, doing that, this is what happens. Cover the ordinary path, the edges a user will reach (nothing, empty, too much, a mistake), and what must stay as it is. Where you choose a rule the statement leaves open, say so in the clause with "(our choice)".
+2. Clauses: every behaviour the change must have, one numbered clause each (S1, S2, ...). A clause is one checkable statement: given this, doing that, this is what happens. Cover the ordinary path, the edges a user will reach (nothing, empty, too much, a mistake), and what must stay as it is. Where you choose a rule the statement leaves open, say so in the clause with "(our choice)". A clause may be about a part inside the code, where the change is to make that part behave better; every clause still says what is done and what is then seen from outside the part it changes, so that someone can check it without reading how it was built.
 3. Out of scope: what this change does not do.
 4. Interface: copy the statement's "Interface the checks use" section exactly. Those names are fixed.
 5. Docs: which of the repository's docs the change makes stale.
@@ -1103,6 +1128,54 @@ REVIEWER = """You are a reviewer. Your one job is to compare one change to this 
 Write `none` under a section with nothing in it. Skip style and taste. A reviewer always finds something to say; write only what you would defend with a command or a line of the diff."""
 
 
+PLAN_RULES = """PLAN.md has two sections:
+1. Needs: one line for each clause that cannot be built or checked until another clause holds: `S4 needs S1` or `S7 needs S1, S4`. A clause that stands on the repository as it is has no line.
+2. Slices, in build order, one line each: `Slice 1 (S1, S2, S3): <what can be checked once this slice is built>`.
+
+Rules for the slices:
+- Every clause of SPEC.md is in exactly one slice.
+- Everything a clause needs is in its own slice or an earlier one.
+- Clauses that rely on each other are built together. A slice is whole: once it is built its own clauses can be checked, with nothing from a later slice. Do not cut by file or by function, finishing one part of the code before anything uses it.
+- A slice is about {hours} hours of work for an engineer who knows this repository. That is the most the builder is handed at once. Make each slice as large as that allows: a change that fits in {hours} hours is one slice, and cutting it further only costs time."""
+
+PLANNER = """You are the planner for one change to this repository. SPEC.md says what the change must do, as numbered clauses. Your one job is to write PLAN.md: the order the clauses are built in, as slices a builder takes one at a time. What is built and how are not yours to decide: you change no clause, you write no code and no tests, and you change no file but PLAN.md.
+
+Read SPEC.md, then the code the change touches, far enough to see which clauses rely on each other and how much work each is.
+
+""" + PLAN_RULES + """
+
+Your turn ends when PLAN.md is written."""
+
+PLANNER_AGAIN = """You are the planner for one change to this repository. SPEC.md says what the change must do, as numbered clauses. PLAN.md gives the order the clauses are built in, as slices a builder takes one at a time. {source} found the problems below. Fix PLAN.md so they no longer hold. You change no clause, you write no code and no tests, and you change no file but PLAN.md.
+
+{problems}
+
+""" + PLAN_RULES + """
+
+Your turn ends when PLAN.md is fixed."""
+
+PLAN_REVIEWER = """You are the plan reviewer for one change to this repository. SPEC.md says what the change must do, as numbered clauses. PLAN.md cuts those clauses into slices a builder takes one at a time. Your one job is to answer one question: is each slice whole? You change no file except PLAN_REVIEW.md.
+
+A slice is whole when the clauses that rely on each other are in it together, and its own clauses can be checked once it is built, with nothing from a later slice. A slice that finishes one file or one function before anything uses it is not whole. Read the code the change touches to see what relies on what. The spec, the size of the slices and the wording are not yours to judge.
+
+Write PLAN_REVIEW.md: one bullet for each slice that is not whole, naming the slice, the clauses, and the line of code or of SPEC.md that shows it. Write `none` if every slice is whole. Write only what you would defend with that line."""
+
+# [orchestrator-on-a-question]
+# Rationale: every hand-off between roles is made by the harness, so no agent
+#   holds the whole run in its context to pass work along (a conductor that
+#   watched every step spent 35-50% of a run's input tokens waiting, mal,
+#   2026-12-01). The orchestrator is the one role above the rest, usually on a
+#   stronger model, and it is started only with a question a role below could
+#   not settle (Tommy, 2026-12-17).
+ORCHESTRATOR = """You are the orchestrator for one change to this repository. The roles below you work from SPEC.md and hand their work on without you. You are called only when one of them could not settle something, with one question. Answer that question and nothing more.
+
+{question}
+
+{act}
+
+Then write RULING.md: what you decided and why, in two or three sentences. Change no other file."""
+
+
 INTERROGATOR = """You are the interrogator for one change to this repository. Your one job is to reach a common understanding of the change with its owner, one question at a time, before anyone writes the spec. You write no code and change no file except QUESTION.md.
 
 ASK.md is the owner's short ask. INTERVIEW.md, where it exists, holds the questions asked so far and the owner's answers. Read the repository's guide, docs and the code the change touches, so you ask only what the code cannot tell you.
@@ -1133,6 +1206,10 @@ UNDECIDED = re.compile(r"(have not|haven't|not yet) decided|not decided|choose w
 
 
 def interview(task, taskdir, workdir, model, limits, rundir, session, most=None):
+    # the stand-in runs on the owner role's model and harness
+    owner_agent, owner_model = rolesmod.resolve(ROLES, "owner", limits.agent, model)
+    limits.agents.add(owner_agent)
+    model = owner_model
     """An interrogator asks the owner's stand-in one question at a time.
 
     The stand-in holds the full statement and answers only what is asked; the
@@ -1145,7 +1222,7 @@ def interview(task, taskdir, workdir, model, limits, rundir, session, most=None)
         t0 = time.time()
         q = workdir / "QUESTION.md"
         q.unlink(missing_ok=True)
-        session(INTERROGATOR)
+        session(INTERROGATOR, role="interrogator")
         question = q.read_text(errors="replace").strip() if q.exists() else ""
         q.unlink(missing_ok=True)
         if not question or question.upper().startswith("DONE"):
@@ -1164,15 +1241,15 @@ def interview(task, taskdir, workdir, model, limits, rundir, session, most=None)
             #   and all ten answers of the first Pi interview were its error
             #   string (story-exposure, 2026-12-13). A Pi run's stand-in is a Pi
             #   session on the same model, writing its answer to a file.
-            if limits.agent == "pi":
-                cmd = agent_cmd(limits, workdir, task, model,
+            if owner_agent == "pi":
+                cmd = agent_cmd(types.SimpleNamespace(agent="pi"), workdir, task, model,
                                 cmd[-1] + f"\n\nWrite your answer, and nothing else, to {out}. "
                                 "Change no other file.")
-            elif limits.agent != "codex":
+            elif owner_agent != "codex":
                 cmd = ["sh", "-c", 'claude -p "$1" --model "$2" --setting-sources project '
                        '--strict-mcp-config --output-format text > "$3"', "owner",
                        cmd[-1], model, str(out)]
-            env = {**os.environ, **(local_env() if limits.agent == "local" else {})}
+            env = {**os.environ, **(local_env() if owner_agent == "local" else {})}
             limits.run(cmd, tmp, env, rundir / "principal.log")
             answer = out.read_text(errors="replace").strip() if out.exists() else ""
         # an interview with no owner on the other end measures nothing: stop the run
@@ -1213,10 +1290,18 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTEST_PLUGINS")}
     phases, t = {}, time.time()
 
-    def session(brief, log="sessions.log"):
+    def session(brief, log="sessions.log", role="implementer"):
         if limits.hit:
             return
-        limits.run(agent_cmd(limits, workdir, task, model, brief), workdir, env, rundir / log)
+        limits.run(role_cmd(limits, workdir, task, model, role, brief), workdir, env, rundir / log)
+
+    # The size the planner cuts to is the builder's, read from the profile
+    # table before anything runs: a builder nobody has sized is refused.
+    builder = rolesmod.resolve(ROLES, "implementer", limits.agent, model)[1]
+    profile, _ = profiles.lookup(builder)
+    if profile is None:
+        raise SystemExit(f"no profile matches the builder's model {builder!r}: add a row to {profiles.PATH}")
+    hours = profile["work-package-hours"]
 
     def commit(message):
         git("add", "-A", cwd=workdir)
@@ -1244,15 +1329,71 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
 
     # 1. the spec
     session(SPEC_WRITER.format(statement=statement + (" with INTERVIEW.md, the owner's answers to questions about it,"
-                                                       if asked else "")))
+                                                       if asked else "")), role="spec-writer")
     keep_only(["SPEC.md"])
     spec = (workdir / "SPEC.md").read_text(errors="replace") if (workdir / "SPEC.md").exists() else ""
     clauses = dict(_re.findall(r"^\W*(S\d+)\W+(.+)$", spec, _re.M))
     commit("the spec")
     phases["spec_seconds"] = round(time.time() - t); t = time.time()
 
+    # 1b. the plan: the spec's clauses cut into slices of the builder's size.
+    # A script holds it to the rules a script can decide and a reviewer reads
+    # it once for the one a script cannot; the planner gets one round on each.
+    # What its round on the script's findings leaves goes up to the orchestrator.
+    def read_plan():
+        text = (workdir / "PLAN.md").read_text(errors="replace") if (workdir / "PLAN.md").exists() else ""
+        parsed = slicesmod.parse(text)
+        return parsed, slicesmod.problems(list(clauses), parsed)
+
+    def replan(source, found):
+        session(PLANNER_AGAIN.format(source=source, hours=hours, problems="\n".join(f"- {x}" for x in found)),
+                role="planner")
+        keep_only(["PLAN.md"])
+        return read_plan()
+
+    def settle(found):
+        """One planner round on the script's findings, then the orchestrator."""
+        plan, left = replan("A check of PLAN.md by script", found)
+        if left and not limits.hit:
+            plan_info["rulings"] += 1
+            session(ORCHESTRATOR.format(
+                question="The planner wrote PLAN.md, the order SPEC.md's clauses are built in. A check by script "
+                         "found problems, and the planner's one round on them left these:\n"
+                         + "\n".join(f"- {x}" for x in left) + "\n\n" + PLAN_RULES.format(hours=hours),
+                act="Rewrite PLAN.md so it follows its rules. Change no clause of SPEC.md."), role="orchestrator")
+            keep_only(["PLAN.md", "RULING.md"])
+            if (workdir / "RULING.md").exists():
+                with open(rundir / "RULINGS.md", "a") as f:
+                    f.write((workdir / "RULING.md").read_text(errors="replace").strip() + "\n\n")
+                (workdir / "RULING.md").unlink()
+            plan, left = read_plan()
+        return plan, left
+
+    plan_info = {"builder": builder, "hours": hours, "rulings": 0}
+    session(PLANNER.format(hours=hours), role="planner")
+    keep_only(["PLAN.md"])
+    plan, wrong = read_plan()
+    plan_info["check_first"] = wrong
+    if wrong:
+        plan, wrong = settle(wrong)
+    session(PLAN_REVIEWER, role="plan-reviewer")
+    review_text = (workdir / "PLAN_REVIEW.md").read_text(errors="replace") if (workdir / "PLAN_REVIEW.md").exists() else ""
+    keep_only(["PLAN.md"])
+    (rundir / "PLAN_REVIEW.md").write_text(review_text)
+    not_whole = [l for l in review_text.splitlines()
+                 if _re.match(r"^[-*] ", l) and l[2:].strip().lower() not in ("none", "none.")]
+    plan_info["review_items"] = len(not_whole)
+    if not_whole:
+        plan, wrong = replan("A reviewer who read PLAN.md against the code", [l[2:] for l in not_whole])
+        if wrong:
+            plan, wrong = settle(wrong)
+    plan_info.update(check_last=wrong, slices=[len(ids) for _, ids, _ in plan["slices"]],
+                     needs=sum(len(v) for v in plan["needs"].values()))
+    commit("the plan")
+    phases["plan_seconds"] = round(time.time() - t); t = time.time()
+
     # 2. intent tests, written now and then taken out of the builder's reach
-    session(INTENT_WRITER.format(python=py))
+    session(INTENT_WRITER.format(python=py), role="test-writer")
     keep_only(["tests/intent"])
     hidden = workdir.parent / f"{workdir.name}-intent"
     if (workdir / "tests" / "intent").exists():
@@ -1292,7 +1433,7 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     phases["gate_seconds"] = round(time.time() - t); t = time.time()
 
     # 5. the review, both ways, and one round on what it found
-    session(REVIEWER)
+    session(REVIEWER, role="reviewer")
     keep_only_review = (workdir / "REVIEW.md").read_text(errors="replace") if (workdir / "REVIEW.md").exists() else ""
     keep_only([])   # a reviewer changes nothing
     (rundir / "REVIEW.md").write_text(keep_only_review)
@@ -1304,7 +1445,7 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     after_review = intent_check()
     phases["review_seconds"] = round(time.time() - t)
 
-    for name in ("SPEC.md", "ASK.md", "INTERVIEW.md"):
+    for name in ("SPEC.md", "PLAN.md", "ASK.md", "INTERVIEW.md"):
         if (workdir / name).exists():
             shutil.copy(workdir / name, rundir / name)
     if hidden.exists():
@@ -1312,6 +1453,8 @@ def run_specloop(task, taskdir, src, workdir, model, limits, rundir):
     score = lambda g: f"{sum(g.values())}/{len(g)}"
     return {"work": workdir, "statement": statement if mode != "interview" else "ASK.md+interview",
             "questions": asked, "interview": interview_info, "phases": phases, "clauses": len(clauses),
+            "plan": plan_info,
+            "roles": {r: rolesmod.resolve(ROLES, r, limits.agent, model)[1] for r in rolesmod.SPECLOOP},
             "intent": {"at_base": score(at_base), "after_build": score(after_build),
                        "after_gate": score(after_gate), "after_review": score(after_review)},
             "gate_returned": gaps, "review_items": len(found)}
@@ -1475,6 +1618,9 @@ def main():
     ap.add_argument("--cache", required=True, help="where task sources are cloned")
     ap.add_argument("--work", default="/tmp", help="parent of the agent's working directory")
     ap.add_argument("--rescore", help="re-grade an existing run id without running the model")
+    ap.add_argument("--roles", help="a role table: [models] tier -> model id and [roles] role -> tier or "
+                                    "model id, as in constellation.toml; a role it lists runs on that "
+                                    "model, the rest on --model")
     ap.add_argument("--local", action="store_true",
                     help="with --agent codex: serve --model from this machine's llama.cpp server")
     a = ap.parse_args()
@@ -1530,22 +1676,27 @@ def main():
         rundir.mkdir(parents=True)
         workdir = pathlib.Path(a.work) / f"bench-{run_id}"
         limits = Limits(workdir, a.budget_usd, a.timeout, a.agent, started)
+        ROLES.update(rolesmod.load(a.roles))
         got = ARMS[a.arm](task, taskdir, src, workdir, model, limits, rundir)
         wall = (datetime.datetime.now().astimezone() - started).total_seconds()
         shutil.copytree(got.pop("work"), rundir / "work", symlinks=True,
                         ignore=shutil.ignore_patterns("__pycache__", ".git", ".worktrees"))
         if (workdir / ".agent-work").exists():
             shutil.copytree(workdir / ".agent-work", rundir / "agent-work-root", symlinks=True)
-        if a.agent == "pi":
+        # a run whose roles sit on different models leaves sessions in more
+        # than one harness; each keeps its transcripts in its own place
+        logs = []
+        if "pi" in limits.agents:
             # the record keeps its own copy of the Pi sessions: the working
             # directory beside them is removed once the run is recorded
             pisess = workdir.parent / f"{workdir.name}-pi" / "sessions"
             if pisess.exists():
                 shutil.copytree(pisess, rundir / "pi-sessions")
-            logs = sorted(str(p) for p in (rundir / "pi-sessions").glob("**/*.jsonl"))
-        else:
-            logs = (measure.codex_transcripts(workdir, started) if a.agent == "codex"
-                    else measure.transcripts(workdir))
+            logs += sorted(str(p) for p in (rundir / "pi-sessions").glob("**/*.jsonl"))
+        if "codex" in limits.agents:
+            logs += measure.codex_transcripts(workdir, started)
+        if limits.agents - {"pi", "codex"}:
+            logs += measure.transcripts(workdir)
         (rundir / "transcripts.txt").write_text("\n".join(logs) + "\n")
         # every session of an engine run should have used the run's own engine copy
         foreign = sum(1 for p in logs if str(INSTALLED_ENGINE) in open(p, errors="replace").read()
@@ -1560,8 +1711,8 @@ def main():
                "sessions_on_installed_engine": foreign,
                "usage_waited_seconds": getattr(limits, "waited", 0),
                "steer": {k: v for k, v in os.environ.items() if k.startswith("BENCH_STEER_")},
-               **measure.summarise(workdir, task.get("leak-patterns", []), a.agent, started)}
-        if a.agent == "pi":
+               **measure.summarise(workdir, task.get("leak-patterns", []), sorted(limits.agents), started)}
+        if "pi" in limits.agents:
             clear_workdirs(workdir)
 
     if a.agent == "pi" and not rec.get("tool_calls_total"):
