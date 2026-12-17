@@ -6,6 +6,12 @@ looks like, the budget and stop conditions — is your order,
 and `status` renders the form for your type: prior art, prototype, picture,
 or rival.
 
+Pull down full papers when they are available. Strongly preferred: download
+the paper itself (PDF or full text) and keep the file for future reference,
+rather than working from an abstract, a summary or a search snippet. Save it
+with the artifact, cite from what you read, and give the saved path in
+`findings`. If only the abstract was reachable, say so in the claim.
+
 Scope every verdict. A negative answer names what was tested and what was
 NOT. It kills this test under these conditions, never the idea class, and
 it names the next variant worth trying. A null with an empty scope is an
