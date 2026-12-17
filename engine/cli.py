@@ -23,6 +23,7 @@ from engine import checks as checkrun
 from engine import drops as dropsmod
 from engine import forms
 from engine import journal
+from engine import profiles
 from engine import render
 from engine import review_yield
 from engine import run as runmod
@@ -59,6 +60,10 @@ spine open <assembly> --parent <id> --row <row-id>     open an excursion from
     it completes no step. Assemblies: find-prior-art, build-a-prototype,
     draw-a-picture
 spine                               every open run
+spine profile <model> [<field>]     what the workflow assumes about a model
+    (profiles.toml): how much work to hand it in one package. <model> is a
+    model id, or a role or tier from this repository's constellation.toml.
+    With <field>, print that one value alone
 spine <work-id> trace               this run and its children, as one timeline
 spine <work-id> trace --yield       ... plus the review yield: rounds per
     seam, findings per round, how each was called"""
@@ -6186,12 +6191,53 @@ def _opt(argv, name):
     return argv[argv.index(name) + 1] if name in argv else None
 
 
+# [profile-verb]
+# Rationale: whoever cuts work for a builder needs the builder's figure, and
+#   often knows the builder only as a role or a tier. A role or tier is
+#   resolved through the palette of the repository the command runs in, the
+#   same lookup a dispatch makes, so the answer is for the model that will
+#   actually run. The verb needs no run: a skill, a script and another
+#   harness all ask the same way.
+def cmd_profile(argv):
+    """`spine profile <model> [<field>]`: the profile row for a model id, a
+    role or a tier. A model no row matches is refused."""
+    if not argv or len(argv) > 2:
+        raise SystemExit(render.refusal("profile", "takes a model id, a role or a tier",
+                                        escape="spine profile <model> [<field>]"))
+    asked = argv[0]
+    palette = _palette()
+    tier = palette.get("roles", {}).get(asked, asked)
+    model = palette.get("models", {}).get(tier, asked)
+    row, pattern = profiles.lookup(model)
+    if row is None:
+        raise SystemExit(render.refusal(
+            "profile", f"no profile matches the model {model!r}",
+            escape=f"add a row for it to {profiles.PATH}"))
+    values = {k: v for k, v in row.items() if k not in ("name", "match")}
+    if len(argv) == 2:
+        if argv[1] not in values:
+            raise SystemExit(render.refusal(
+                "profile", f"the profile for {model!r} has no field {argv[1]!r}",
+                escape="fields: " + ", ".join(sorted(values))))
+        print(values[argv[1]])
+        return 0
+    rows = [("model", model + (f" (from {asked})" if asked != model else "")),
+            ("profile", f"{row.get('name', '(unnamed)')}, matched {pattern}")]
+    rows += [(k, str(v)) for k, v in values.items()]
+    width = max(len(k) for k, _ in rows)
+    for k, v in rows:
+        print(f"{k.ljust(width)}  {v}")
+    return 0
+
+
 def main(argv=None):
     argv = list(argv if argv is not None else sys.argv[1:])
     if not argv:
         return cmd_ledger()
     if argv[0] == "open":
         return cmd_open(argv[1:])
+    if argv[0] == "profile":
+        return cmd_profile(argv[1:])
     if argv[0] in ("-h", "--help", "help"):
         print(USAGE)
         return 0

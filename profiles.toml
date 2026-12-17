@@ -1,0 +1,25 @@
+# Model profiles: what the workflow assumes about a model, by model id.
+# One table for every way the workflow is run. `spine profile <model>` prints a
+# row, and a harness that launches its own sessions reads this same file.
+# A model no row matches is refused, so a new model gets a row here before
+# anything is sized for it.
+#
+# `match` holds shell-style patterns tried against the whole model id, with or
+# without a `provider/` prefix. Where several rows match, the pattern with the
+# most literal characters wins.
+#
+# `work-package-hours`: how much work to hand this model in one package, in
+# hours a competent engineer would take. Whoever cuts work for a builder cuts
+# to the builder's figure, not their own. It is a guess, set by hand and
+# corrected by hand.
+# See: scratch/constellation-bench/EXCURSION_WORK_PACKAGE_SIZE.md (2026-12-17)
+
+[[profile]]
+name = "small builder"
+match = ["*qwen*", "*haiku*", "*-luna*"]
+work-package-hours = 2
+
+[[profile]]
+name = "large builder"
+match = ["*sonnet*", "*opus*", "*fable*", "*-terra*", "*-sol*"]
+work-package-hours = 4

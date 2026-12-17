@@ -33,6 +33,7 @@ constellation/
   engine/             the secretary: the `spine` verbs, forms, rooms, checks, journal
   assemblies/         run templates: run-an-issue, run-a-gate, explore-an-idea, and one per excursion
   skills/<name>/      one posture each: SKILL.md + the forms only that skill fills
+  profiles.toml       what the workflow assumes about each model: `spine profile <model>`
   standards/          issue.md · skill.md · prose.md · glossary.md
   tests/  evals/
 ```

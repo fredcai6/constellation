@@ -103,6 +103,7 @@ says what goes in it.
 | `tests/` | the fast suite: no model calls |
 | `evals/` | end-to-end runs against a real light model |
 | `constellation.toml` | the palette, the logical model tiers resolved at dispatch, and `[standing]`: rulings every run in this repo opens with |
+| `profiles.toml` | what the workflow assumes about each model, by model id: how much work to hand it in one package. Read with `spine profile <model>`; the same table for every harness |
 | `.worktrees/` | one git worktree per open issue-tier run, made and pushed by `open`, removed by `close` once the archive holds the record. Gitignored. |
 
 ## Documentation map
